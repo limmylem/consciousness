@@ -350,6 +350,8 @@ class ObservatoryCfg(_M):
     storage_mb: float = 2000.0  # rolling cap on the timeline (oldest unbookmarked frames go first)
     thumb_quality: int = 70  # JPEG quality of stored eye frames
     max_view_px: int = 960  # largest rendered view side
+    nice: int = 10  # CPU priority of the observatory process (higher = yields to the life); 0 = unchanged
+    render_budget: float = 0.2  # rendering may use at most this fraction of one core; viewers then wait
     spectator_delay_s: float = 30.0  # the spectator page shows the life this many wall seconds late
     spectator_port: int | None = None  # a second server with only the spectator page (nothing else exposed)
     trail_records: int = 600  # path trail length (records)

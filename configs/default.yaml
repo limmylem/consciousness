@@ -260,6 +260,8 @@ observatory:  # read-only window into a life; its own process and port (Phase 3)
   storage_mb: 2000.0
   thumb_quality: 70
   max_view_px: 960
+  nice: 10  # the observatory process yields the CPU to the life
+  render_budget: 0.2  # at most 20 % of one core for rendering views; requests wait beyond that
   spectator_delay_s: 30.0
   spectator_port: null  # e.g. 8767: a server with only the delayed spectator page
   trail_records: 600

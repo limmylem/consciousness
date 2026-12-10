@@ -17,6 +17,7 @@ import queue
 import re
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,11 @@ class Observatory:
         self.render_seconds = 0.0
         self.frames_rendered = 0
         self._layout_cache: dict[tuple[int, int], LayoutInfo] = {}
+        self._frame_cache: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
+        self._budget_lock = threading.Lock()
+        self._next_render = 0.0
+        self.cache_hits = 0
+        self.budget_wait_s = 0.0
 
     # ------------------------------------------------------------------ ingest
     def ingest(self, rec: dict[str, Any]) -> int:
@@ -127,22 +133,52 @@ class Observatory:
         """JPEG of one view. idx None = live; max_idx limits replay (spectator delay)."""
         W = int(min(max(W, 64), self.oc.max_view_px))
         H = int(min(max(H, 64), self.oc.max_view_px))
-        t0 = time.perf_counter()
-        if idx is None and max_idx is None:
+        live = idx is None and max_idx is None
+        if live:
             with self.lock:
-                rec, eyes, ghost = self.live, self.live_eyes, self.live_ghost
-            if rec is None:
+                rec, eyes, ghost, at = self.live, self.live_eyes, self.live_ghost, self.live_idx
+        else:
+            if idx is None or (max_idx is not None and idx > max_idx):
+                idx = max_idx
+            at = self.timeline.nearest(int(idx)) if idx is not None else None
+        if at is None:
+            return None
+        key = (view, body, at, W, H, json.dumps(cam, sort_keys=True), tuple(sorted(overlays)), heat)
+        if key in self._frame_cache:  # the same view of the same record: nothing to render
+            self.cache_hits += 1
+            self._frame_cache.move_to_end(key)
+            return self._frame_cache[key]
+        with self._budget_lock:  # keep rendering under render_budget of one core: viewers wait, the life doesn't
+            wait = self._next_render - time.monotonic()
+            if wait > 0:
+                time.sleep(min(wait, 2.0))
+                self.budget_wait_s += min(wait, 2.0)
+            t0 = time.perf_counter()
+            out = self._render_jpeg(live, rec if live else None, eyes if live else None, ghost if live else None,
+                                    at, view, body, W, H, cam, overlays, heat)
+            d = time.perf_counter() - t0
+            b = max(self.oc.render_budget, 1e-3)
+            self._next_render = time.monotonic() + d * (1.0 / b - 1.0)
+        self.render_seconds += d
+        self.frames_rendered += 1
+        if out is not None:
+            self._frame_cache[key] = out
+            while len(self._frame_cache) > 64:
+                self._frame_cache.popitem(last=False)
+        return out
+
+    def _render_jpeg(self, live: bool, rec: dict[str, Any] | None, eyes: list[np.ndarray | None] | None,
+                     ghost: np.ndarray | None, at: int, view: str, body: int, W: int, H: int, cam: dict[str, Any],
+                     overlays: set[str], heat: str) -> bytes | None:
+        if live:
+            if rec is None or eyes is None:
                 return None
             body = max(0, min(body, len(rec["worlds"]) - 1))
             img = self.renderer.render(rec, view, body, W, H, cam, overlays, heat,
                                        eye=eyes[body] if body < len(eyes) else None,
                                        ghost=ghost[body] if ghost is not None else None)
         else:
-            if idx is None or (max_idx is not None and idx > max_idx):
-                idx = max_idx
-            near = self.timeline.nearest(int(idx)) if idx is not None else None
-            if near is None:
-                return None
+            near = at
             rec = self.timeline.record(near)
             if rec is None:
                 return None
@@ -152,10 +188,7 @@ class Observatory:
                                        trail=self.timeline.trail(near, body, self.oc.trail_records),
                                        locate=self.timeline.locate, eye=_unjpeg(eye), ghost=_unjpeg(gh),
                                        layout=self._layout(near, body))
-        out = self.renderer.jpeg(img)
-        self.render_seconds += time.perf_counter() - t0
-        self.frames_rendered += 1
-        return out
+        return self.renderer.jpeg(img)
 
     def summary(self, rec: dict[str, Any] | None, idx: int | None) -> dict[str, Any]:
         if rec is None:
@@ -174,7 +207,8 @@ class Observatory:
 
     def stats(self) -> dict[str, Any]:
         return {"received": self.received, "ingest_ms": 1000 * self.ingest_seconds / max(self.received, 1),
-                "frames_rendered": self.frames_rendered,
+                "frames_rendered": self.frames_rendered, "frame_cache_hits": self.cache_hits,
+                "render_budget_wait_s": round(self.budget_wait_s, 1),
                 "render_ms": 1000 * self.render_seconds / max(self.frames_rendered, 1),
                 "timeline_mb": self.timeline.size_bytes() / 1e6, "storage_cap_mb": self.oc.storage_mb,
                 "frames_deleted_by_cap": self.timeline.deleted_frames,
@@ -312,6 +346,9 @@ def run_process(q: Any, cfg_json: str, run_dir: str) -> None:
     """Entry point of the observatory process."""
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     cfg = Config.model_validate_json(cfg_json)
+    if cfg.observatory.nice > 0 and hasattr(os, "nice"):
+        with contextlib.suppress(OSError):
+            os.nice(cfg.observatory.nice)  # yield the CPU to the life when both want it
     obs = Observatory(cfg, Path(run_dir))
     oc = cfg.observatory
     servers = [_serve(create_app(obs), oc.host, oc.port)]
