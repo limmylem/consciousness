@@ -77,9 +77,11 @@ export default function Certificate() {
         <p className="muted text-xs">{CERTIFICATE_DISCLAIMER}</p>
       </article>
       <div className="flex flex-wrap gap-2 print:hidden">
-        <button className="btn-primary" onClick={() => window.print()}>
-          Print or save as PDF
-        </button>
+        {!__ARTIFACT__ && (
+          <button className="btn-primary" onClick={() => window.print()}>
+            Print or save as PDF
+          </button>
+        )}
         <button
           className="btn-ghost"
           onClick={() => {

@@ -6,7 +6,7 @@ import { startPersistence } from './store/persist';
 
 void startPersistence();
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if (!__ARTIFACT__ && 'serviceWorker' in navigator && import.meta.env.PROD) {
   import('virtual:pwa-register')
     .then(({ registerSW }) => registerSW({ immediate: true }))
     .catch(() => undefined);

@@ -23,6 +23,7 @@ export default tseslint.config(
       '**/playwright-report/**',
       '**/test-results/**',
       '**/dev-dist/**',
+      '**/dist-artifact/**',
     ],
   },
   js.configs.recommended,

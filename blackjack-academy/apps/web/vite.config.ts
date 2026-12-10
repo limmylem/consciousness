@@ -3,12 +3,18 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+/** `ARTIFACT=1`: build for a sandboxed embed (no service worker), into dist-artifact. */
+const artifact = process.env.ARTIFACT === '1';
+
 export default defineConfig({
   base: './',
+  define: { __ARTIFACT__: JSON.stringify(artifact) },
+  build: { outDir: artifact ? 'dist-artifact' : 'dist' },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
+      disable: artifact,
       registerType: 'autoUpdate',
       injectRegister: null,
       includeAssets: ['icon.svg'],

@@ -15,14 +15,23 @@ export default function Settings() {
   const file = useRef<HTMLInputElement>(null);
   const errors = validateRules(s.rules);
 
+  const exportData = async () => ({
+    ...(await exportAll()),
+    settings: settingsSnapshot(),
+    progress: progressSnapshot(),
+    exportedAt: new Date().toISOString(),
+    app: 'blackjack-academy',
+  });
+  const doCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(await exportData()));
+      setMsg('Copied your data. Paste it into a .json file to keep it, then use Import.');
+    } catch {
+      setMsg('Copying was refused by the browser.');
+    }
+  };
   const doExport = async () => {
-    const data = {
-      ...(await exportAll()),
-      settings: settingsSnapshot(),
-      progress: progressSnapshot(),
-      exportedAt: new Date().toISOString(),
-      app: 'blackjack-academy',
-    };
+    const data = await exportData();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -176,8 +185,13 @@ export default function Settings() {
           Everything is stored only on this device (IndexedDB). Nothing is sent anywhere.
         </p>
         <div className="flex flex-wrap gap-2">
-          <button className="btn-ghost" onClick={doExport}>
-            Export
+          {!__ARTIFACT__ && (
+            <button className="btn-ghost" onClick={doExport}>
+              Export
+            </button>
+          )}
+          <button className="btn-ghost" onClick={doCopy}>
+            Copy data
           </button>
           <button className="btn-ghost" onClick={() => file.current?.click()}>
             Import

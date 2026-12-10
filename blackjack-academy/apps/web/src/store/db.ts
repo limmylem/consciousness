@@ -35,7 +35,11 @@ export async function load<T>(key: string): Promise<T | undefined> {
 export async function save(key: string, value: unknown): Promise<void> {
   const d = getDb();
   if (!d) return;
-  await d.kv.put({ key, value });
+  try {
+    await d.kv.put({ key, value });
+  } catch {
+    // Storage can be unavailable (private mode, sandboxed embeds): keep working in memory.
+  }
 }
 
 export async function exportAll(): Promise<Record<string, unknown>> {

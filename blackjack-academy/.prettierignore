@@ -1,5 +1,6 @@
 dist
 dev-dist
+dist-artifact
 node_modules
 coverage
 playwright-report

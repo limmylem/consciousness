@@ -9,7 +9,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "e2e": "vite build && playwright test --trace off"
+    "e2e": "vite build && playwright test --trace off",
+    "build:artifact": "ARTIFACT=1 vite build"
   },
   "dependencies": {
     "@bja/engine": "0.1.0",

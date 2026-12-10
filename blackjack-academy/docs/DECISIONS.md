@@ -110,3 +110,10 @@ Playwright tests write settings and progress straight into the Dexie table,
 then load the app, so each screen can be tested without replaying
 onboarding. `@axe-core/playwright` bundles a newer `playwright-core`; the
 tests cast its `Page` type (runtime is compatible).
+
+## D-017 Artifact build
+
+`npm run build:artifact -w @bja/web` builds into `apps/web/dist-artifact`
+for a sandboxed embed: no service worker (the PWA plugin is disabled), no
+file download for export (a "Copy data" button instead), no print button.
+Storage failures are ignored so the app keeps working in memory.
