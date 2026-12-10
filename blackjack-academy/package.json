@@ -1,0 +1,32 @@
+{
+  "name": "blackjack-academy",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/engine",
+    "apps/web"
+  ],
+  "scripts": {
+    "test": "npm run test -w packages/engine && npm run test -w apps/web",
+    "test:slow": "npm run test:slow -w packages/engine",
+    "lint": "eslint . && npm run typecheck -w packages/engine && npm run typecheck -w apps/web",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "e2e": "npm run e2e -w apps/web"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.0.0",
+    "prettier": "^3.6.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@bja/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --exclude 'test/slow/**'",
+    "test:slow": "vitest run test/slow",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "fast-check": "^4.4.0",
+    "vitest": "^5.1.0"
+  }
+}
