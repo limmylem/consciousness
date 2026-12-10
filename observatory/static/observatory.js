@@ -194,7 +194,7 @@ function renderEvents(evs) {
 function renderStats(st) {
   const tb = $("stats"); if (!tb || !st) return; tb.innerHTML = "";
   const rows = [["records received", st.received], ["ingest per record", st.ingest_ms.toFixed(1) + " ms"],
-    ["render per frame", st.render_ms.toFixed(1) + " ms"], ["timeline", `${st.timeline_mb.toFixed(1)} / ${st.storage_cap_mb} MB`],
+    ["render CPU per frame", st.render_cpu_ms.toFixed(1) + " ms"], ["frames from cache", st.frame_cache_hits], ["timeline", `${st.timeline_mb.toFixed(1)} / ${st.storage_cap_mb} MB`],
     ["frames dropped by cap", st.frames_deleted_by_cap], ["notifications", st.notifier.active ? `${st.notifier.sent} sent, ${st.notifier.errors} errors` : "off"]];
   const pub = S.summary?.compute || {};
   if (pub["observatory/dropped"] != null) rows.push(["records dropped (queue full)", pub["observatory/dropped"]]);

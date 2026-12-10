@@ -153,13 +153,14 @@ class Observatory:
             if wait > 0:
                 time.sleep(min(wait, 2.0))
                 self.budget_wait_s += min(wait, 2.0)
-            t0 = time.perf_counter()
+            t0, c0 = time.perf_counter(), time.thread_time()
             out = self._render_jpeg(live, rec if live else None, eyes if live else None, ghost if live else None,
                                     at, view, body, W, H, cam, overlays, heat)
-            d = time.perf_counter() - t0
+            # the budget counts CPU time actually used, not time spent waiting for a busy CPU
+            d, cpu = time.perf_counter() - t0, time.thread_time() - c0
             b = max(self.oc.render_budget, 1e-3)
-            self._next_render = time.monotonic() + d * (1.0 / b - 1.0)
-        self.render_seconds += d
+            self._next_render = time.monotonic() + cpu / b - d
+        self.render_seconds += cpu
         self.frames_rendered += 1
         if out is not None:
             self._frame_cache[key] = out
@@ -209,7 +210,7 @@ class Observatory:
         return {"received": self.received, "ingest_ms": 1000 * self.ingest_seconds / max(self.received, 1),
                 "frames_rendered": self.frames_rendered, "frame_cache_hits": self.cache_hits,
                 "render_budget_wait_s": round(self.budget_wait_s, 1),
-                "render_ms": 1000 * self.render_seconds / max(self.frames_rendered, 1),
+                "render_cpu_ms": 1000 * self.render_seconds / max(self.frames_rendered, 1),
                 "timeline_mb": self.timeline.size_bytes() / 1e6, "storage_cap_mb": self.oc.storage_mb,
                 "frames_deleted_by_cap": self.timeline.deleted_frames,
                 "notifier": {"active": self.notifier.active, "sent": self.notifier.sent,
