@@ -64,7 +64,7 @@ function heat(agent) {
   });
   html += '<tr><th>salience</th>' + agent.salience.map((v, j) => `<td title="${toks[j]} salience ${fmt(v, 2)}" style="background:${mix(css("--seq-0"), css("--seq-1"), v)}"></td>`).join("") + "</tr></table>";
   $("heat").innerHTML = html;
-  $("wsinfo").textContent = `recall similarity ${fmt(agent.recall_sim)} · concept #${agent.concept} · memories indexed ${agent.memories_indexed} · ${agent.idle ? "idle (daydreams allowed)" : "engaged"} · daydreams/dreams ${agent.daydreams}`;
+  $("wsinfo").textContent = `slot similarity ${fmt(agent.slot_sim, 3)} (1 = all slots identical) · recall similarity ${fmt(agent.recall_sim)} · concept #${agent.concept} · memories indexed ${agent.memories_indexed} · ${agent.idle ? "idle (daydreams allowed)" : "engaged"} · daydreams/dreams ${agent.daydreams}`;
 }
 
 function gauges(d) {
@@ -80,7 +80,9 @@ function table(el, rows, cols) {
 
 const DRIVES = ["hunger", "thirst", "fatigue", "temperature", "pain", "social_need", "curiosity", "arousal", "stress", "mood"];
 const LEARN = ["wm/loss", "reward/total", "brainstem/blend", "ac/return", "lang/contrast", "self/body_err"];
-const SURPRISE = ["agent/surprise", "wm/kl", "wm/err_vision", "wm/progress"];
+const SURPRISE = ["agent/surprise", "wm/kl", "wm/err_vision", "wm/err_vision_lit", "wm/progress"];
+const VISION = ["vision/brightness", "vision/dark_frac_sleep", "vision/dark_frac_night", "vision/blank_error_frac"];
+const SLOTS = ["ws/slot_sim", "ws/slot_sim_train"];
 
 async function tickFast() {
   try {
@@ -91,8 +93,12 @@ async function tickFast() {
     heat(s.agent);
     const dbg = s.debug || {};
     $("clock").textContent = `run ${s.run_id} · step ${s.step} · world ${fmt(s.world_t?.[0], 0)} s · day phase ${fmt(dbg.day_phase)} · ${s.paused ? "PAUSED" : s.mode}`;
-    $("reflexes").innerHTML = `<div class="sub">mean inhibition weight β = ${fmt(s.blend, 3)} (1 = reflexes fully in charge)</div>` +
-      Object.entries(s.beta || {}).map(([k, b]) => `<div class="gauge"><span>${k}</span><div class="bar"><div style="width:${Math.round((s.reflexes?.[k] ?? 0) * 100)}%"></div></div><span class="num">β ${fmt(b)}</span></div>`).join("");
+    const comp = s.competence || {}, nev = s.competence_evals || {};
+    $("reflexes").innerHTML = `<div class="sub">mean inhibition weight β = ${fmt(s.blend, 3)} (1 = reflexes fully in charge). Bar = current activation. Competence = how reliably the learned policy matches or beats this reflex where it fires; β = 1 − competence (with floors).</div>` +
+      '<table><tr><th>reflex</th><th>activation</th><th>competence</th><th>evals</th><th>β</th></tr>' +
+      Object.entries(s.beta || {}).map(([k, b]) => `<tr><td>${k}</td><td><div class="bar"><div style="width:${Math.round((s.reflexes?.[k] ?? 0) * 100)}%"></div></div></td><td>${k in comp ? fmt(comp[k]) : "–"}</td><td>${nev[k] ?? "–"}</td><td>${fmt(b)}</td></tr>`).join("") + "</table>";
+    const vq = s.vision_quality || {};
+    $("visq").textContent = vq.reason ? `frame brightness ${fmt(vq.brightness, 0)} / 255 · ${vq.dark ? "dark" : "lit"} · label: ${vq.reason}` : "";
     $("timeinfo").textContent = `time multiplier ${s.time_multiplier} · felt-time rate ${fmt(s.felt_rate)} · circadian sin/cos ${fmt(s.time_features?.[5])}/${fmt(s.time_features?.[6])} · blackout ${fmt(s.time_features?.[7])}`;
     const a = s.agent || {};
     $("compute").innerHTML = `<div class="sub">parameters ${a.params ?? 0} · gradient updates ${a.updates ?? 0} · replay ${a.replay ?? 0} steps · env steps ${a.env_steps ?? 0}</div>`;
@@ -106,7 +112,11 @@ async function tickFast() {
 
 async function tickSlow() {
   try {
-    const m = await get("/api/metrics?names=" + encodeURIComponent([...DRIVES.map((d) => "drives/" + d), ...LEARN, ...SURPRISE, "governor/pressure"].join(",")));
+    const m = await get("/api/metrics?names=" + encodeURIComponent([...DRIVES.map((d) => "drives/" + d), ...LEARN, ...SURPRISE, ...VISION, ...SLOTS, "vision/awake_day_bright_frac", "vision/blank_error_count", "governor/pressure"].join(",")));
+    sparkGroup($("vision-sparks"), VISION, m);
+    sparkGroup($("slot-sparks"), SLOTS, m);
+    const last = (n) => { const r = m[n] || []; return r.length ? r[r.length - 1][2] : null; };
+    $("visstats").textContent = `awake daytime frames above the threshold: ${fmt(100 * (last("vision/awake_day_bright_frac") ?? NaN), 1)} % · blank-error frames so far: ${fmt(last("vision/blank_error_count"), 0)}`;
     const dm = {}; DRIVES.forEach((d) => (dm[d] = m["drives/" + d]));
     sparkGroup($("drive-sparks"), DRIVES, dm);
     sparkGroup($("learn-sparks"), LEARN, m);

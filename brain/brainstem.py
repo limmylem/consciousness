@@ -7,8 +7,11 @@ The proposal is blended with the learned policy:
     w_dim = max_r(activation_r * beta_r)    over reflexes that drive that dimension
     a_dim = (1 - w_dim) * a_policy + w_dim * proposal_dim
 
-beta_r (reflex inhibition) starts at 1 and falls as the learned policy proves reliable
-(see `update_competence`). Safety reflexes keep a floor (beta_min_safety).
+beta_r (reflex inhibition) starts at 1 and falls, separately for each reflex, as the learned
+policy proves reliable at what that reflex does (see `update_competence`): competence_r is
+measured only on steps where reflex r is active, by comparing the imagined return of the learned
+action with that of the same action with r's proposal swapped in on r's own dimensions.
+beta_r = max(floor_r, 1 - competence_r). Safety reflexes keep a floor (beta_min_safety).
 The sleep_need reflex is a hard override, as in infants: sleep pressure wins.
 
 Reflexes
@@ -35,6 +38,7 @@ from .drives import IDX
 REFLEXES = ("startle", "pain_withdrawal", "mouth", "grasp", "orienting", "novelty", "babbling",
             "cry", "sleep_need")
 SAFETY = ("startle", "pain_withdrawal")
+INHIBITABLE = tuple(r for r in REFLEXES if r != "sleep_need")  # sleep need is a hard override
 FWD, TURN, LOOK, GL, GR, REACH, BITE = range(7)
 MASKS = {
     "startle": [FWD, TURN, LOOK],
@@ -53,7 +57,9 @@ class Brainstem:
         self.B = B
         self.rng = rng
         self.beta = {r: 1.0 for r in REFLEXES}
-        self.competence = 0.0
+        self.competence = 0.0  # mean over inhibitable reflexes (kept for logs and old checkpoints)
+        self.competence_r = {r: 0.0 for r in INHIBITABLE}
+        self.evals_r = {r: 0 for r in INHIBITABLE}
         self.prev_loud = np.zeros(B, np.float32)
         self.prev_damage = np.zeros(B, np.float32)
         self.startle_t = np.zeros(B, np.float32)
@@ -183,18 +189,39 @@ class Brainstem:
         """The headline reflex-integration metric: mean beta over the motor reflexes."""
         return float(np.mean([self.beta[r] for r in MASKS]))
 
-    def update_competence(self, learned_better: np.ndarray) -> None:
-        """learned_better: fraction (or 0/1 per sample) of cases where the learned action's imagined
-        return >= the reflex action's. beta_r = max(floor_r, 1 - competence)."""
+    def reflex_override(self, r: str, prop: dict[str, np.ndarray]) -> tuple[list[int], np.ndarray | None, int]:
+        """What reflex r does: (motor dims it sets, their values (B,7) or None, vocal token or -1)."""
+        if r == "cry":
+            return [], None, 4  # "ma"
+        return MASKS[r], prop[r], -1
+
+    def update_competence(self, outcomes: dict[str, np.ndarray] | np.ndarray) -> None:
+        """outcomes[r]: per body 1 (learned at least as good as reflex r), 0 (worse), or NaN (r was not
+        active, no evidence). A bare array updates every reflex (old interface, used by tests).
+        competence_r is an EMA over evaluations where r was active and is held at 0 until
+        competence_min_evals evaluations exist. beta_r = max(floor_r, 1 - competence_r)."""
         c = self.cfg
         if not c.inhibition:
             return
-        self.competence += c.competence_ema * (float(np.mean(learned_better)) - self.competence)
-        for r in REFLEXES:
-            if r == "sleep_need":
-                continue  # hard override, never inhibited
+        if not isinstance(outcomes, dict):
+            outcomes = {r: np.asarray(outcomes, np.float64) for r in INHIBITABLE}
+        for r in INHIBITABLE:
+            o = np.asarray(outcomes.get(r, []), np.float64)
+            o = o[np.isfinite(o)]
+            for v in o:
+                self.evals_r[r] += 1
+                self.competence_r[r] += c.competence_ema * (float(v) - self.competence_r[r])
+            comp = self.effective_competence(r)
             floor = c.beta_min_safety if r in SAFETY else c.beta_min
-            self.beta[r] = max(floor, 1.0 - self.competence)
+            self.beta[r] = max(floor, 1.0 - comp)
+        self.competence = float(np.mean([self.effective_competence(r) for r in INHIBITABLE]))
+
+    def effective_competence(self, r: str) -> float:
+        """Competence above chance, in [0, 1]; 0 until enough evaluations exist."""
+        c = self.cfg
+        if self.evals_r[r] < c.competence_min_evals:
+            return 0.0
+        return float(np.clip((self.competence_r[r] - c.competence_chance) / (1.0 - c.competence_chance), 0, 1))
 
     def reset_body(self, b: int) -> None:
         self.prev_loud[b] = 0
@@ -203,9 +230,13 @@ class Brainstem:
         self.ou[b] = 0
 
     def state_dict(self) -> dict:
-        return {"beta": self.beta, "competence": self.competence, "ou": self.ou.tolist()}
+        return {"beta": self.beta, "competence": self.competence, "ou": self.ou.tolist(),
+                "competence_r": self.competence_r, "evals_r": self.evals_r}
 
     def load_state_dict(self, d: dict) -> None:
         self.beta = dict(d["beta"])
         self.competence = float(d["competence"])
         self.ou = np.asarray(d["ou"], np.float32)
+        if "competence_r" in d:
+            self.competence_r.update({k: float(v) for k, v in d["competence_r"].items()})
+            self.evals_r.update({k: int(v) for k, v in d["evals_r"].items()})

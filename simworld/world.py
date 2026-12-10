@@ -206,14 +206,17 @@ class World:
                     or loud_wake or (self.sleep_pressure <= 0.01 and self.sleep_t >= self.phys.min_sleep_s):
                 self.asleep = False
                 self.events.append({"type": "woke", "slept_s": self.sleep_t})
-        elif a.sleep == 1 and float(np.hypot(*self.vel)) < 0.5:
+        elif a.sleep == 1 and float(np.hypot(*self.vel)) < 0.5 \
+                and self.sleep_pressure >= self.phys.min_sleep_pressure_to_sleep:
             self.asleep = True
             self.sleep_t = 0.0
             self.events.append({"type": "fell_asleep", "on_bed": self.material(self.pos) == BED})
 
+        vocal_tok = a.vocal
         if self.asleep:
             fwd = turn = look = reach = bite = 0.0
             gl = gr = -1.0
+            vocal_tok = 0  # a sleeping body makes no deliberate sound
 
         # --- locomotion
         self.prev_vel = self.vel.copy()
@@ -340,11 +343,11 @@ class World:
                 o.y_base = 0.0
 
         # --- caregiver
-        cried = a.vocal > 0
+        cried = vocal_tok > 0
         if cried:
             self.last_vocal_t = self.t
-            self.sounds_now += audio.syllable_sound([a.vocal], self.pos.copy(), 1.5, "self")
-            self.events.append({"type": "vocal", "token": a.vocal})
+            self.sounds_now += audio.syllable_sound([vocal_tok], self.pos.copy(), 1.5, "self")
+            self.events.append({"type": "vocal", "token": vocal_tok})
         care_touch = False
         if self.caregiver is not None:
             cg = self.caregiver
@@ -355,7 +358,7 @@ class World:
                     self._spawn_fruit_at(np.array(e["pos"]))
                 self.events.append(e)
             if cried:
-                cg.mirror(a.vocal, self.rng)
+                cg.mirror(vocal_tok, self.rng)
             if cg.holding is not None:
                 o = self.objs[cg.holding]
                 f = np.array([np.cos(cg.heading), np.sin(cg.heading)])

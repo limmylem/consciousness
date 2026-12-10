@@ -193,7 +193,7 @@ class Actor(nn.Module):
         self.sleep = nn.Linear(hidden, 1)
         with torch.no_grad():  # start quiet and awake: silence and no sleep are the default
             self.vocal.bias.zero_()
-            self.vocal.bias[0] = 3.0
+            self.vocal.bias[0] = 6.0  # P(silence) ~ 0.97 at birth (was 3.0 -> 0.63; see DECISIONS D-022)
             self.sleep.bias.fill_(-3.0)
 
     def dists(self, x: torch.Tensor, std_scale: float | torch.Tensor = 1.0

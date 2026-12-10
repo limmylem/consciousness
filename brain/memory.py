@@ -53,6 +53,7 @@ class Replay:
             "priority": np.zeros((B, T), np.float32),
             **{k: np.zeros((B, T, *shp), np.float32) for k, shp in (extra or {}).items()},
         }
+        self.exclude_key: str | None = None  # rows with this field > 0.5 never start a window
         self.ptr = np.zeros(B, np.int64)
         self.size = np.zeros(B, np.int64)
         self.total_added = 0
@@ -90,13 +91,17 @@ class Replay:
         cands = [(b, s) for b in range(self.B) for s in [self._valid_starts(b, L)] if len(s)]
         bs = np.concatenate([np.full(len(s), b) for b, s in cands])
         ss = np.concatenate([s for _, s in cands])
+        allowed = np.ones(len(bs), np.float64)
+        if self.exclude_key is not None and self.exclude_key in self.data:
+            allowed = (self.data[self.exclude_key][bs, ss] < 0.5).astype(np.float64)
+            if allowed.sum() == 0:  # nothing usable: fall back rather than crash
+                allowed[:] = 1.0
         if self.prioritised:
-            p = self.data["priority"][bs, ss] + 1e-3
-            p = p ** self.alpha
+            p = (self.data["priority"][bs, ss] + 1e-3) ** self.alpha * allowed
             p /= p.sum()
             pick = self.rng.choice(len(bs), size=n, p=p)
         else:
-            pick = self.rng.integers(0, len(bs), size=n)
+            pick = self.rng.choice(len(bs), size=n, p=allowed / allowed.sum())
         b_idx = bs[pick]
         t_idx = (ss[pick][:, None] + np.arange(L)[None, :]) % self.T
         out = {k: v[b_idx[:, None], t_idx] for k, v in self.data.items()}
@@ -129,4 +134,5 @@ class Replay:
         z = np.load(path)
         self.ptr, self.size, self.total_added = z["ptr"], z["size"], int(z["total"])
         for k in self.data:
-            self.data[k] = z[f"d_{k}"]
+            if f"d_{k}" in z:  # fields added later (e.g. vision flags) keep their zero default
+                self.data[k] = z[f"d_{k}"]

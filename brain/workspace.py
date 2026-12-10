@@ -51,9 +51,14 @@ def salience(obs: dict[str, torch.Tensor], prev_vision: torch.Tensor | None, dri
 
 
 class Workspace(nn.Module):
-    def __init__(self, d: int, n_slots: int, heads: int, embed: int, use_salience: bool = True):
+    def __init__(self, d: int, n_slots: int, heads: int, embed: int, use_salience: bool = True,
+                 ortho_init: bool = False):
         super().__init__()
         self.slots = nn.Parameter(torch.randn(n_slots, d) * 0.1)
+        if ortho_init:  # distinct, unit-scale queries so q.k can compete with the shared salience bias
+            nn.init.orthogonal_(self.slots)
+            with torch.no_grad():  # unit rows -> norm sqrt(d), the scale of the layer-normed keys
+                self.slots.mul_(d ** 0.5)
         self.heads = heads
         self.attn = nn.MultiheadAttention(d, heads, batch_first=True)
         self.norm_kv = nn.LayerNorm(d)
@@ -77,3 +82,14 @@ class Workspace(nn.Module):
         slots = slots + self.ff(slots)
         self.last_attn = w.detach()
         return self.out(F.silu(slots.flatten(1))), w
+
+
+def slot_similarity(attn: torch.Tensor) -> torch.Tensor:
+    """Mean pairwise cosine similarity between the slots' attention maps. attn (..., S, M) -> (...).
+
+    1 = every slot attends to the same tokens in the same proportions (collapse); lower is more diverse."""
+    a = F.normalize(attn, dim=-1)
+    sim = a @ a.transpose(-1, -2)
+    S = attn.shape[-2]
+    off = sim.sum((-2, -1)) - sim.diagonal(dim1=-2, dim2=-1).sum(-1)
+    return off / max(S * (S - 1), 1)

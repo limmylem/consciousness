@@ -31,6 +31,7 @@ class DriveInputs:
     caregiver_touch: np.ndarray  # 0/1
     caregiver_voice: np.ndarray  # 0..1 (loudness of a voice-like sound)
     asleep: np.ndarray  # 0/1
+    self_vocal: np.ndarray | None = None  # 0/1: the body itself vocalised this step (efference copy)
 
 
 def zero_inputs(B: int) -> DriveInputs:
@@ -52,6 +53,10 @@ class Drives:
         self.sp = np.array([SET_POINTS[n] for n in HOMEO], np.float32)
         self.prev_D: np.ndarray | None = None
         self.reward_ema = np.zeros(B, np.float32)
+        # habituation baselines for the phasic arousal inputs (sound, surprise)
+        self.hab_loud = np.zeros(B, np.float32)
+        self.hab_surprise = np.zeros(B, np.float32)
+        self.prev_damage = np.zeros(B, np.float32)
 
     # ------------------------------------------------------------------
     def __getitem__(self, name: str) -> np.ndarray:
@@ -99,12 +104,27 @@ class Drives:
         self.prev_D = D.copy()
         Dn = D / self.max_deviation()
 
-        # arousal: jumps up with loud sounds, pain and surprise; decays toward a baseline
-        base = np.where(inp.asleep > 0, 0.05, 0.2)
-        target = np.clip(np.max(np.stack([inp.loudness ** 2, damage, 0.6 * inp.surprise]), 0), 0, 1)
+        # arousal (Phase 1 rework): phasic responses to *change*, decaying toward a tonic baseline.
+        # Each input is compared with a habituating baseline, so a sustained sound or a steady level of
+        # surprise stops driving arousal; fresh pain drives it, ongoing damage does not. The body's own
+        # voice is discounted (efference copy). The tonic baseline rises with homeostatic deviation.
+        loud = inp.loudness.astype(np.float32)
+        if inp.self_vocal is not None:
+            loud = loud * (1.0 - c.self_voice_discount * (inp.self_vocal > 0))
+        k_up, k_down = min(1.0, dt / c.arousal_habituation_tau), min(1.0, dt / c.arousal_recovery_tau)
+        d_loud = np.maximum(loud - self.hab_loud, 0.0)
+        d_surp = np.maximum(inp.surprise - self.hab_surprise, 0.0)
+        d_pain = np.maximum(damage - self.prev_damage, 0.0) * 10.0
+        for hab, x_in in ((self.hab_loud, loud), (self.hab_surprise, inp.surprise)):
+            hab += np.where(x_in > hab, k_up, k_down) * (x_in - hab)
+        self.prev_damage = damage.astype(np.float32).copy()
+        drive = np.clip(c.arousal_gain_sound * np.maximum(d_loud - c.arousal_sound_onset, 0.0)
+                        + c.arousal_gain_pain * d_pain
+                        + c.arousal_gain_surprise * d_surp, 0.0, 1.0)
+        tonic = np.where(inp.asleep > 0, 0.05, 0.15 + c.arousal_tonic_deviation * np.clip(2.0 * Dn, 0, 1))
         ar = x[:, IDX["arousal"]]
-        ar = np.maximum(ar, target)
-        ar = ar + (base - ar) * min(1.0, dt / c.arousal_tau)
+        ar = ar + (1.0 - ar) * drive  # saturating spike
+        ar = ar + (tonic - ar) * min(1.0, dt / c.arousal_tau)
         x[:, IDX["arousal"]] = ar
 
         # stress: driven by deviation and pain, soft-capped, slow decay
@@ -138,12 +158,17 @@ class Drives:
         if self.prev_D is not None:
             self.prev_D[b] = np.nan  # no reward spike on the first step of a new body
         self.reward_ema[b] = 0.0
+        self.hab_loud[b] = self.hab_surprise[b] = self.prev_damage[b] = 0.0
 
     def state_dict(self) -> dict:
         return {"x": self.x.tolist(), "prev_D": None if self.prev_D is None else self.prev_D.tolist(),
-                "reward_ema": self.reward_ema.tolist()}
+                "reward_ema": self.reward_ema.tolist(), "hab_loud": self.hab_loud.tolist(),
+                "hab_surprise": self.hab_surprise.tolist(), "prev_damage": self.prev_damage.tolist()}
 
     def load_state_dict(self, d: dict) -> None:
         self.x = np.asarray(d["x"], np.float32)
         self.prev_D = None if d["prev_D"] is None else np.asarray(d["prev_D"], np.float32)
         self.reward_ema = np.asarray(d["reward_ema"], np.float32)
+        for k in ("hab_loud", "hab_surprise", "prev_damage"):
+            if k in d:
+                setattr(self, k, np.asarray(d[k], np.float32))

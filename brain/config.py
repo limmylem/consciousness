@@ -63,6 +63,9 @@ class PhysiologyCfg(_M):
     temp_rate: float = 1.0 / 200.0
     damage_heal: float = 1.0 / 60.0
     min_sleep_s: float = 30.0
+    # The body cannot fall asleep unless it is somewhat tired (Phase 1 fix: an untrained policy samples
+    # 'sleep' about 5 % of steps, which used to put a newborn to sleep most of the time).
+    min_sleep_pressure_to_sleep: float = 0.35
     # Mortality (see DECISIONS D-005)
     mortal: bool = True
     death_damage: float = 0.98  # damage at or above this ...
@@ -91,6 +94,21 @@ class BrainstemCfg(_M):
     inhibition_eval_every: int = 50
     inhibition_horizon: int = 8
     competence_ema: float = 0.02
+    # Per-reflex competence (Phase 1). A reflex is evaluated only on steps where it is active
+    # (activation >= competence_active). The learned policy succeeds when either
+    #   it does what the reflex does: its mean action is within competence_agree_tol of the reflex's
+    #   proposal on every dimension the reflex drives (cry: it vocalises), or
+    #   it is clearly better: over paired imagined rollouts, the lower confidence bound
+    #   (competence_z) of learned-minus-reflex return exceeds competence_margin x return scale.
+    # competence_r = EMA of success, counted above competence_chance and held at 0 until
+    # competence_min_evals evaluations. beta_r = max(floor_r, 1 - competence_r).
+    competence_active: float = 0.2
+    competence_samples: int = 4
+    competence_z: float = 1.64
+    competence_margin: float = 0.05
+    competence_agree_tol: float = 0.25
+    competence_chance: float = 0.2
+    competence_min_evals: int = 20
     babble_sigma: float = 0.6
     babble_theta: float = 0.15
     babble_vocal_p: float = 0.03
@@ -110,7 +128,18 @@ class DrivesCfg(_M):
     reward_scale: float = 50.0  # weight of the drive-reduction (difference) term
     level_weight: float = 0.5  # weight of the per-second deviation level term
     # hormone time constants (world seconds)
-    arousal_tau: float = 8.0
+    arousal_tau: float = 8.0  # decay time constant of phasic arousal (world s)
+    # Phase 1 rework: arousal responds to change, not level. Each input is compared with a slowly
+    # adapting baseline (habituation); only the excess drives arousal. The agent's own voice is
+    # discounted (efference copy), and a small tonic part follows homeostatic deviation.
+    arousal_habituation_tau: float = 1.0  # habituation builds quickly ...
+    arousal_recovery_tau: float = 30.0  # ... and recovers slowly (repeated sounds stop arousing)
+    arousal_gain_sound: float = 1.0
+    arousal_sound_onset: float = 0.35  # a sound must rise this much above its habituated level to arouse
+    arousal_gain_pain: float = 1.0
+    arousal_gain_surprise: float = 0.8
+    arousal_tonic_deviation: float = 0.3
+    self_voice_discount: float = 0.9
     stress_tau: float = 120.0
     stress_cap: float = 0.85
     curiosity_baseline: float = 0.5
@@ -132,6 +161,16 @@ class NeuromodCfg(_M):
     social_reward_gain: float = 1.0
 
 
+class VisionCfg(_M):
+    """Vision quality gate (Phase 1, brain/vision_quality.py)."""
+
+    enabled: bool = True  # label frames and log brightness; if false, nothing is labelled or excluded
+    exclude_blank: bool = True  # keep blank_error frames out of world-model vision loss and replay starts
+    dark_threshold: float = 40.0  # mean pixel value (0..255) below which a frame counts as dark
+    blank_std: float = 1.0  # pixel std below which an awake, eyes-open frame is a blank_error
+    day_light: float = 0.5  # world light level that counts as daytime (acceptance statistic only)
+
+
 class ModelCfg(_M):
     d_token: int = 128
     vision_channels: int = 32
@@ -149,6 +188,10 @@ class WorkspaceCfg(_M):
     n_slots: int = 6
     heads: int = 4
     salience_bias: bool = True
+    # Phase 1: slots collapsed onto the same attention pattern. Orthogonal slot-query init plus a
+    # loss on the mean pairwise cosine similarity of the slots' attention maps keeps them apart.
+    diversity_weight: float = 0.1
+    ortho_init: bool = True
 
 
 class CuriosityCfg(_M):
@@ -284,6 +327,7 @@ class Config(_M):
     brainstem: BrainstemCfg = Field(default_factory=BrainstemCfg)
     drives: DrivesCfg = Field(default_factory=DrivesCfg)
     neuromod: NeuromodCfg = Field(default_factory=NeuromodCfg)
+    vision: VisionCfg = Field(default_factory=VisionCfg)
     model: ModelCfg = Field(default_factory=ModelCfg)
     workspace: WorkspaceCfg = Field(default_factory=WorkspaceCfg)
     curiosity: CuriosityCfg = Field(default_factory=CuriosityCfg)

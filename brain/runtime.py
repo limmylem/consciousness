@@ -18,7 +18,7 @@ from bridge.schema import OBS_KEYS, Action, load_schema
 
 from . import checkpoint, killswitch
 from .agent import Agent, NullAgent, Transition
-from .brainstem import Brainstem
+from .brainstem import INHIBITABLE, Brainstem
 from .clocks import Clocks
 from .config import Config
 from .curriculum import Curriculum
@@ -28,6 +28,8 @@ from .governor import Governor
 from .logdb import LifeLog
 from .seeding import seed_everything
 from .selfmodel import TRAITS, SelfModel
+from .vision_quality import VisionMonitor
+from .vision_quality import label as vision_label
 
 SYLLABLES: list[str] = load_schema()["syllables"]
 
@@ -83,6 +85,7 @@ class Life:
         self.learn = True  # False in evaluation: act and record, but no gradient updates
         self.curriculum = Curriculum(cfg.curriculum)
         self.selfmodel = SelfModel(cfg.selfmodel, self.B)
+        self.vision = VisionMonitor(cfg.vision.dark_threshold, cfg.vision.day_light)
 
         resumed = checkpoint.latest(self.run_dir) if resume else None
         if resumed is not None:
@@ -108,7 +111,8 @@ class Life:
                 "brainstem": self.brainstem.state_dict(), "clocks": self.clocks.state_dict(),
                 "rng": self.rng.bit_generator.state, "deaths": self.deaths,
                 "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.cfg.run.time_multiplier,
-                "curriculum": self.curriculum.state_dict(), "selfmodel": self.selfmodel.state_dict()}
+                "curriculum": self.curriculum.state_dict(), "selfmodel": self.selfmodel.state_dict(),
+                "vision": self.vision.state_dict()}
 
     def save_checkpoint(self) -> Path:
         inproc = all(isinstance(e, InProcessEnv) for e in self.envs)
@@ -132,6 +136,8 @@ class Life:
             self.curriculum.load_state_dict(st["curriculum"])
         if "selfmodel" in st:
             self.selfmodel.load_state_dict(st["selfmodel"])
+        if "vision" in st:
+            self.vision.load_state_dict(st["vision"])
         self.agent.load(d)
         worlds = checkpoint.load_worlds(d)
         if worlds is not None and all(isinstance(e, InProcessEnv) for e in self.envs):
@@ -211,12 +217,13 @@ class Life:
         vocal = np.where(vocal_r > 0, vocal_r, out.vocal)
         sleep = np.maximum(sleep_r, out.sleep)
 
-        if self.step % max(cfg.brainstem.inhibition_eval_every, 1) == 0:
-            reflex_only, _ = self.brainstem.blend(np.zeros_like(out.cont), prop,
-                                                  {k: (v > 0).astype(np.float32) for k, v in ract.items()})
-            better = self.agent.competence_probe(reflex_only)
-            if better is not None:
-                self.brainstem.update_competence(better)
+        if cfg.brainstem.inhibition and self.step % max(cfg.brainstem.inhibition_eval_every, 1) == 0:
+            bs = self.brainstem
+            ov = {r: bs.reflex_override(r, prop) for r in INHIBITABLE if bs.enabled(r)}
+            active = {r: ract[r] >= cfg.brainstem.competence_active for r in ov}
+            outcomes = self.agent.competence_probe(ov, active)
+            if outcomes:
+                bs.update_competence(outcomes)
 
         new_obs = [e.step(Action(a[i], int(vocal[i]), int(sleep[i]))) for i, e in enumerate(self.envs)]
         nob = stack_obs(new_obs)
@@ -230,7 +237,13 @@ class Life:
         asleep = nob["intero"][:, 5]
         reward = self.drives.update(nob["intero"], DriveInputs(
             loudness=nob["audio_dir"][:, 2], surprise=surprise, progress=progress,
-            caregiver_touch=gentle, caregiver_voice=np.zeros(B, np.float32), asleep=asleep), dt)
+            caregiver_touch=gentle, caregiver_voice=np.zeros(B, np.float32), asleep=asleep,
+            self_vocal=(vocal > 0).astype(np.float32)), dt)
+        if cfg.vision.enabled:
+            br, code, _ = vision_label(nob, cfg.vision.dark_threshold, cfg.vision.blank_std)
+            light = np.array([o.get("debug", {}).get("light", np.nan) for o in new_obs], np.float32)
+            self.vision.update(br, code, asleep, nob.get("eyes_closed"),
+                               None if np.isnan(light).any() else light)
         if cfg.neuromod.enabled:
             reward = reward + cfg.neuromod.social_reward_gain * gentle * self.drives["social_need"] * dt
         gamma = cfg.neuromod.gamma_max
@@ -270,6 +283,14 @@ class Life:
             L.scalar("reward/total", float(reward.mean()))
             L.scalar("brainstem/blend", self.brainstem.mean_blend())
             L.scalar("brainstem/competence", self.brainstem.competence)
+            for r in INHIBITABLE:
+                L.scalar(f"brainstem/beta/{r}", self.brainstem.beta[r])
+                L.scalar(f"brainstem/competence/{r}", self.brainstem.effective_competence(r))
+            if cfg.vision.enabled:
+                L.scalars(self.vision.metrics())
+            slot_sim = getattr(self.agent, "slot_similarity", None)
+            if slot_sim is not None and slot_sim() is not None:
+                L.scalar("ws/slot_sim", float(slot_sim()))
             L.scalar("brainstem/reflex_weight", float(w.mean()))
             L.scalar("time/felt_rate", float(self.clocks.felt_rate.mean()))
             L.scalar("time/circ_phase", float(self.clocks.phase[0]))
@@ -346,6 +367,9 @@ class Life:
             "drives": {n: float(self.drives.x[0, IDX[n]]) for n in NAMES},
             "reward": float(reward[0]), "blend": self.brainstem.mean_blend(),
             "beta": dict(self.brainstem.beta),
+            "competence": {r: self.brainstem.effective_competence(r) for r in INHIBITABLE},
+            "competence_raw": dict(self.brainstem.competence_r), "competence_evals": dict(self.brainstem.evals_r),
+            "vision_quality": self.vision.current(),
             "reflexes": {k: float(v[0]) for k, v in self.brainstem.last_activation.items()},
             "time_features": self.clocks.features()[0].tolist(),
             "felt_rate": float(self.clocks.felt_rate[0]),

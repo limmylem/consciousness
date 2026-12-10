@@ -41,7 +41,9 @@ from .governor import Governor
 from .memory import VEC_FIELDS, Replay, encode_action
 from .nets import N_CTX, RSSM, Actor, Critic, Decoders, Encoder, Ensemble, kl_loss, preprocess, symexp, symlog
 from .retrieval import Concepts, LatentIndex
-from .workspace import TOKEN_NAMES, Workspace, salience
+from .vision_quality import CODE as VIS_CODE
+from .vision_quality import label as vision_label
+from .workspace import TOKEN_NAMES, Workspace, salience, slot_similarity
 
 OBS_FIELDS = ("vision", *VEC_FIELDS)
 MEM_MIN_AGE = 200  # steps: recall only memories that are not the immediate past
@@ -79,7 +81,8 @@ class LearningAgent:
                                    "lang_a": nn.Linear(m.d_token, lang.proj_dim),  # heard-sound projection
                                    "lang_v": nn.Linear(m.d_token, lang.proj_dim)})  # seen-scene projection
         w = cfg.workspace
-        self.ws = Workspace(m.d_token, w.n_slots, w.heads, m.embed, w.salience_bias) if w.enabled else None
+        self.ws = Workspace(m.d_token, w.n_slots, w.heads, m.embed, w.salience_bias, w.ortho_init) \
+            if w.enabled else None
         self.dec = Decoders(m, feat, S)
         self.ens = Ensemble(cfg.curiosity.ensemble, feat, m.embed, m.hidden)
         self.actor = Actor(feat + N_CTX, m.hidden)
@@ -97,7 +100,9 @@ class LearningAgent:
         self.rng = np.random.default_rng(cfg.run.seed + 7)
         self.replay = Replay(B, cfg.memory.capacity, S, len(DRIVE_NAMES), N_TIME_FEATURES, self.rng,
                              cfg.memory.priority_alpha, cfg.memory.prioritised,
-                             extra={"mem": (feat,), "mem_sim": (), "inner": ()})
+                             extra={"mem": (feat,), "mem_sim": (), "inner": (), "bright": (), "vis_blank": ()})
+        if cfg.vision.enabled and cfg.vision.exclude_blank:
+            self.replay.exclude_key = "vis_blank"  # blank_error frames never start a replay window
         self.index = LatentIndex(cfg.memory.index_capacity, feat, self.rng)
         self.concepts = Concepts(cfg.memory.concepts, feat, self.rng)
         self.h, self.z = self.rssm.initial(B, self.device)
@@ -255,6 +260,12 @@ class LearningAgent:
         return AgentOut(parts["cont"].cpu().numpy(), parts["vocal"].cpu().numpy(),
                         parts["sleep"].long().cpu().numpy(), info)
 
+    def slot_similarity(self) -> float | None:
+        """Mean pairwise cosine similarity of the slots' attention maps on the last step (body mean)."""
+        if self.ws is None:
+            return None
+        return float(slot_similarity(torch.as_tensor(self.last_attn)).mean())
+
     def _inner_step(self, x: torch.Tensor, obs: dict[str, np.ndarray]) -> None:
         """Inner voice: sample a token from the same vocal head, but never emit it.
 
@@ -286,6 +297,9 @@ class LearningAgent:
 
     def observe(self, tr: Transition) -> None:
         act = encode_action(tr.action, tr.vocal, tr.sleep)
+        vc = self.cfg.vision
+        br, code, _ = vision_label(tr.obs, vc.dark_threshold, vc.blank_std)
+        blank = (code == VIS_CODE["blank_error"]) if vc.enabled else np.zeros(self.B, bool)
         self.prev_action = self._t(act)
         self.last_reward = tr.reward.copy()
         for b in range(self.B):
@@ -297,7 +311,7 @@ class LearningAgent:
                        is_first=bool(self.first[b]), drives=tr.drives[b], tfeat=tr.tfeat[b],
                        world_t=tr.world_t[b], real_t=tr.real_t, surprise=self.last_surprise[b],
                        priority=prio, mem=self.mem_now[b], mem_sim=self.sim_now[b],
-                       inner=float(self.inner_prev[b]))
+                       inner=float(self.inner_prev[b]), bright=float(br[b]), vis_blank=float(blank[b]))
             self.replay.add(b, row)
             self.first[b] = False
             if tr.terminal[b] and tr.next_obs is not None:  # remember what death looked like
@@ -305,7 +319,7 @@ class LearningAgent:
                 dead.update(action=np.zeros(21, np.float32), reward=0.0, terminal=False, is_first=False,
                             drives=tr.drives[b], tfeat=tr.tfeat[b], world_t=tr.world_t[b],
                             real_t=tr.real_t, surprise=0.0, priority=prio + 1.0,
-                            mem=self.mem_now[b], mem_sim=0.0, inner=0.0)
+                            mem=self.mem_now[b], mem_sim=0.0, inner=0.0, bright=0.0, vis_blank=0.0)
                 self.replay.add(b, dead)
         self.n_vocal += int((np.asarray(tr.vocal) > 0).sum())
         self.env_steps += self.B
@@ -440,13 +454,15 @@ class LearningAgent:
         gain = self._gain(batch["drives"])
         h, z = self.rssm.initial(N, self.device)
         a_prev = torch.zeros(N, 21, device=self.device)
-        hs, zs, pm, ps, qm, qs = [], [], [], [], [], []
+        hs, zs, pm, ps, qm, qs, ws = [], [], [], [], [], [], []
         for i in range(L):
             keep = (~batch["is_first"][:, i]).float()[:, None]
             h, z, a_prev = h * keep, z * keep, a_prev * keep
             h, prior = self.rssm.img_step(h, z, a_prev)
             g = gain[:, i] if isinstance(gain, torch.Tensor) else gain
-            e, _ = self.perceive(tokens[:, i], e_cat[:, i], h, batch["mem"][:, i], sal[:, i], g, inner[:, i])
+            e, w = self.perceive(tokens[:, i], e_cat[:, i], h, batch["mem"][:, i], sal[:, i], g, inner[:, i])
+            if w is not None:
+                ws.append(w)
             post = self.rssm.post(h, e)
             z = post.rsample()
             hs.append(h)
@@ -458,7 +474,8 @@ class LearningAgent:
             a_prev = batch["action"][:, i]
         st = lambda xs: torch.stack(xs, 1)  # noqa: E731
         return {"h": st(hs), "z": st(zs), "feat": torch.cat([st(hs), st(zs)], -1), "embed": e_cat, "x": x,
-                "tokens": tokens, "post": Normal(st(pm), st(ps)), "prior": Normal(st(qm), st(qs))}
+                "tokens": tokens, "post": Normal(st(pm), st(ps)), "prior": Normal(st(qm), st(qs)),
+                "attn": st(ws) if ws else None}
 
     def world_model_loss(self, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, dict[str, float], dict]:
         m = self.cfg.model
@@ -466,6 +483,10 @@ class LearningAgent:
         feat = seq["feat"]
         kl, raw_kl = kl_loss(seq["post"], seq["prior"], m.free_nats)
         errs = self.dec.recon_errors(feat, seq["x"])
+        vc = self.cfg.vision
+        good = 1.0 - batch["vis_blank"] if (vc.enabled and vc.exclude_blank) else torch.ones_like(batch["vis_blank"])
+        vis_err = errs["vision"]
+        errs["vision"] = (vis_err * good).sum() / good.sum().clamp(min=1) * torch.ones_like(vis_err)
         recon = torch.stack([v.mean() for v in errs.values()]).sum()
         mask = (~batch["is_first"][:, 1:]).float()
         r_pred = self.dec.reward(feat[:, 1:]).squeeze(-1)
@@ -477,10 +498,23 @@ class LearningAgent:
         loss = recon + m.kl_beta * kl + r_loss + c_loss
         lang_loss, lang_m = self.word_contrast(seq["tokens"], batch)
         loss = loss + self.cfg.language.contrast_weight * lang_loss
+        if seq["attn"] is not None:  # workspace slot diversity (Phase 1): penalise identical attention maps
+            sim = slot_similarity(seq["attn"]).mean()
+            lang_m["ws/slot_sim_train"] = float(sim.detach())
+            if self.cfg.workspace.diversity_weight > 0:
+                loss = loss + self.cfg.workspace.diversity_weight * sim
         metrics = {**lang_m,"wm/loss": float(loss.detach()), "wm/kl": float(raw_kl.detach().mean()),
                    "wm/recon": float(recon.detach()), "wm/reward_loss": float(r_loss.detach()),
                    "wm/cont_loss": float(c_loss.detach())}
         metrics.update({f"wm/err_{k}": float(v.detach().mean()) for k, v in errs.items()})
+        # vision error on frames that are neither blank nor dark (what the camera panel shows by day)
+        lit = good * (batch["bright"] >= vc.dark_threshold).float()
+        ve = vis_err.detach()
+        metrics["vision/blank_in_batch"] = float((1 - good).mean())
+        metrics["wm/err_vision_lit"] = float((ve * lit).sum() / lit.sum()) if lit.sum() > 0 else float("nan")
+        dark = good * (1 - lit)
+        if dark.sum() > 0:
+            metrics["wm/err_vision_dark"] = float((ve * dark).sum() / dark.sum())
         return loss, metrics, seq
 
     def word_contrast(self, tokens: torch.Tensor, batch: dict[str, torch.Tensor]
@@ -635,29 +669,70 @@ class LearningAgent:
 
     # ------------------------------------------------------------------ reflex inhibition probe
     @torch.no_grad()
-    def competence_probe(self, reflex_action: np.ndarray) -> np.ndarray | None:
-        """Does the learned action reach at least the reflex action's imagined return? (per body)"""
+    def competence_probe(self, overrides: dict[str, tuple[list[int], np.ndarray | None, int]],
+                         active: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:
+        """Per reflex, on bodies where it is active: has the learned policy taken over its job?
+
+        Success if the policy's own (mean) action already does what the reflex does on the reflex's
+        dimensions (cry: it vocalises), or if imagination says it is clearly better than the reflex:
+        both arms are imagined with the same random seed (paired noise) for `competence_samples`
+        samples, and the lower confidence bound of the return difference must exceed
+        competence_margin x return scale. An uninformed world model (all returns ~equal) therefore
+        cannot make a reflex fade. Babbling has no target action, so only the value test applies.
+        Returns {reflex: (B,) 1/0, NaN where the reflex was not active}."""
         if self.updates < 50:
             return None
-        Hc = self.cfg.brainstem.inhibition_horizon
+        bc = self.cfg.brainstem
+        rs = [r for r in overrides if np.asarray(active[r]).any()]
+        if not rs:
+            return {}
+        B, R, K, Hc = self.B, len(rs), max(2, bc.competence_samples), bc.inhibition_horizon
         ctx = torch.cat([self._t(self.last_drives, torch.float32), self._t(self.last_tfeat, torch.float32)], -1)
         feat = torch.cat([self.h, self.z], -1)
         _, parts = self.actor.sample(torch.cat([feat, ctx], -1))
-        learned = torch.cat([parts["mean"], F.one_hot(parts["vocal"], 13).float(),
-                             parts["sleep"][:, None]], -1)
-        reflex = learned.clone()
-        reflex[:, :7] = self._t(reflex_action, torch.float32)
+        _, voc_d, _ = self.actor.dists(torch.cat([feat, ctx], -1))
+        voc_mode = voc_d.probs.argmax(-1)
+        learned = torch.cat([parts["mean"], F.one_hot(voc_mode, 13).float(), parts["sleep"][:, None]], -1)
+        alt = learned[None].repeat(R, 1, 1)
+        agree = np.zeros((R, B), bool)
+        mean_np = parts["mean"].cpu().numpy()
+        for i, r in enumerate(rs):
+            dims, vals, voc = overrides[r]
+            if vals is not None and dims:
+                alt[i][:, dims] = self._t(np.asarray(vals)[:, dims], torch.float32)
+                if r != "babbling":
+                    gap = np.abs(mean_np[:, dims] - np.asarray(vals)[:, dims]).max(1)
+                    agree[i] = gap <= bc.competence_agree_tol
+            if voc >= 0:
+                alt[i][:, 7:20] = 0.0
+                alt[i][:, 7 + voc] = 1.0
+                agree[i] = voc_mode.cpu().numpy() > 0
         gamma = self._neuromod()["gamma"]
-        rets = []
-        for a0 in (learned, reflex):
-            total = torch.zeros(self.B, device=self.device)
-            for _ in range(4):  # a few samples to average imagination noise
-                im = self.imagine(self.h, self.z, ctx, Hc, first_action=a0)
-                r, cont, _ = self._rewards(im["feat"], im["action"], 0.0)
-                v = self.critic_slow(torch.cat([im["feat"], ctx[None].expand(Hc + 1, -1, -1)], -1))
-                total += self._lambda_returns(r, cont, v, gamma)[0]
-            rets.append(total / 4)
-        return (rets[0] >= rets[1]).float().cpu().numpy()
+
+        def rollout(a0: torch.Tensor) -> torch.Tensor:  # a0 (R, B, 21) -> returns (K, R, B)
+            rep = lambda x: x[None, None].expand(K, R, *x.shape).reshape(K * R * B, x.shape[-1])  # noqa: E731
+            A = a0[None].expand(K, R, B, a0.shape[-1]).reshape(K * R * B, -1)
+            c = rep(ctx)
+            im = self.imagine(rep(self.h), rep(self.z), c, Hc, first_action=A)
+            r, cont, _ = self._rewards(im["feat"], im["action"], 0.0)
+            v = self.critic_slow(torch.cat([im["feat"], c[None].expand(Hc + 1, -1, -1)], -1))
+            return self._lambda_returns(r, cont, v, gamma)[0].reshape(K, R, B)
+
+        seed = int(self.rng.integers(2**31))
+        devs = [self.device] if self.device.type == "cuda" else []
+        outs = []
+        for a0 in (learned[None].expand(R, B, -1), alt):
+            with torch.random.fork_rng(devices=devs):
+                torch.manual_seed(seed)
+                outs.append(rollout(a0))
+        d = outs[0] - outs[1]
+        lb = d.mean(0) - bc.competence_z * d.std(0) / np.sqrt(K)
+        scale = max(1.0, float(self.ret_scale.value or 1.0))
+        ok = (lb > bc.competence_margin * scale).cpu().numpy() | agree
+        res: dict[str, np.ndarray] = {}
+        for i, r in enumerate(rs):
+            res[r] = np.where(np.asarray(active[r]) > 0, ok[i], np.nan)
+        return res
 
     # ------------------------------------------------------------------ persistence
     def save(self, path: Path) -> None:
@@ -698,6 +773,7 @@ class LearningAgent:
                 "params": self.n_params(), "progress": self.progress,
                 "tokens": list(TOKEN_NAMES), "salience": self.last_sal[0].tolist(),
                 "attention": self.last_attn[0].tolist() if self.ws is not None else None,
+                "slot_sim": self.slot_similarity(),
                 "recall_sim": float(self.sim_now[0]), "concept": int(self.concept_now[0]),
                 "concept_counts": self.concepts.counts.tolist(), "memories_indexed": self.index.n,
                 "idle": bool(self.idle[0]), "daydreams": self.n_daydreams,
