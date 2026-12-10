@@ -1,0 +1,120 @@
+{
+ "config": "configs/cpu.yaml",
+ "bodies": 4,
+ "steps": 300,
+ "rows": [
+  {
+   "mode": "off",
+   "steps": 300,
+   "seconds": 74.56,
+   "steps_per_s": 4.023360672883337,
+   "frames_served": 0,
+   "records": 0,
+   "dropped": 0,
+   "publish_ms_per_record": 0.0,
+   "repeat": 0
+  },
+  {
+   "mode": "on",
+   "steps": 300,
+   "seconds": 80.39,
+   "steps_per_s": 3.731604030991796,
+   "frames_served": 0,
+   "records": 119,
+   "dropped": 0,
+   "publish_ms_per_record": 3.7870988487439647,
+   "repeat": 0
+  },
+  {
+   "mode": "on+viewer",
+   "steps": 300,
+   "seconds": 76.81,
+   "steps_per_s": 3.9058331891129465,
+   "frames_served": 616,
+   "records": 118,
+   "dropped": 0,
+   "publish_ms_per_record": 3.733099771186786,
+   "repeat": 0
+  },
+  {
+   "mode": "on",
+   "steps": 300,
+   "seconds": 74.67,
+   "steps_per_s": 4.017522851291228,
+   "frames_served": 0,
+   "records": 104,
+   "dropped": 0,
+   "publish_ms_per_record": 3.6585985961695453,
+   "repeat": 1
+  },
+  {
+   "mode": "on+viewer",
+   "steps": 300,
+   "seconds": 75.12,
+   "steps_per_s": 3.993409919899389,
+   "frames_served": 600,
+   "records": 103,
+   "dropped": 0,
+   "publish_ms_per_record": 3.410153728156411,
+   "repeat": 1
+  },
+  {
+   "mode": "off",
+   "steps": 300,
+   "seconds": 76.58,
+   "steps_per_s": 3.9172811900717543,
+   "frames_served": 0,
+   "records": 0,
+   "dropped": 0,
+   "publish_ms_per_record": 0.0,
+   "repeat": 1
+  },
+  {
+   "mode": "on+viewer",
+   "steps": 300,
+   "seconds": 80.1,
+   "steps_per_s": 3.745294021769621,
+   "frames_served": 640,
+   "records": 118,
+   "dropped": 0,
+   "publish_ms_per_record": 3.7252402542443157,
+   "repeat": 2
+  },
+  {
+   "mode": "off",
+   "steps": 300,
+   "seconds": 77.41,
+   "steps_per_s": 3.87559311644764,
+   "frames_served": 0,
+   "records": 0,
+   "dropped": 0,
+   "publish_ms_per_record": 0.0,
+   "repeat": 2
+  },
+  {
+   "mode": "on",
+   "steps": 300,
+   "seconds": 80.13,
+   "steps_per_s": 3.7440832284098104,
+   "frames_served": 0,
+   "records": 117,
+   "dropped": 0,
+   "publish_ms_per_record": 3.681070196585602,
+   "repeat": 2
+  }
+ ],
+ "summary": {
+  "off": {
+   "median_steps_per_s": 3.917,
+   "vs_off_pct": 0.0
+  },
+  "on": {
+   "median_steps_per_s": 3.744,
+   "vs_off_pct": -4.42
+  },
+  "on+viewer": {
+   "median_steps_per_s": 3.906,
+   "vs_off_pct": -0.29
+  }
+ }
+}
