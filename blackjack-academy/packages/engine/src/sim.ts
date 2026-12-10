@@ -100,6 +100,7 @@ export function betFor(spec: BetSpec, tc: number, lastNet: number, lastBet: numb
     }
     case 'martingale':
       if (lastNet < 0) return Math.min(spec.max, lastBet * 2);
+      if (lastNet === 0) return lastBet;
       return spec.base;
   }
 }
