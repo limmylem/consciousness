@@ -1,6 +1,6 @@
 # MIND — current status
 
-Last updated: 2026-12-10, after Phase 2 of the upgrade (robust long runs on Colab).
+Last updated: 2026-12-10, after Phase 3 of the upgrade (the observatory).
 Keep this file current; it is the map of what exists, what is stubbed and how the parts connect.
 
 MIND is a developmental learning agent with simulated drives. Nothing here claims that it is
@@ -33,6 +33,18 @@ brain.runtime.Life.tick()  one brain, B bodies
    ▼
 dashboard.server (FastAPI on 127.0.0.1, a thread in the same process) reads Life.snapshot and the
 SQLite log; it only displays, except for the explicit controls (pause, speed, kill, caregiver).
+
+   └ publish.Publisher (in tick, ≤ 2 records per wall-second, put_nowait, drops when full)
+        │  one way only: a spawn queue; nothing comes back
+        ▼
+observatory.service  (its own process, started by brain/cli.py with the dashboard)
+   ├ scene     replica of the world: layout, trails, heat maps, concept places
+   ├ timeline  runs/<id>/observatory/timeline.sqlite: states, eye + predicted-frame JPEGs, events,
+   │           captions, bookmarks; rolling cap (2 GB) that spares bookmarks
+   ├ events    firsts and concerns → notifications (desktop / Discord webhook, off by default)
+   ├ narrator  rule-based captions; optional plugin gets copies of events only
+   ├ render    Pillow replica renderer: god (orbit / free-fly), follow, map, eyes; 8 overlays
+   └ FastAPI on 127.0.0.1:8766 (/, /spectator, /api/*); optional spectator-only port
 ```
 
 The brain never sees world internals: `events` and `debug` are for logs and evaluation only.
@@ -84,7 +96,7 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 | Benchmarks and ablations | done | never run on a long life yet |
 | Colab notebook, Drive checkpoints, resume test | done (Phase 2); notebook untested on Colab | kill/resume tests: SIGTERM loses nothing, SIGKILL loses ≤ the interval |
 | Childhood mode parallel worlds | done (Phase 2) | `world.parallel: process` (default serial, see D-031); time multiplier honoured; steps/s, ETA, GPU, RAM in the compute panel |
-| Observatory (god view, replay, event feed) | missing | Phase 3 |
+| Observatory (god view, replay, event feed) | done (Phase 3) | separate process, replica renderer (D-033), one-way queue (D-034), timeline with cap and bookmarks, fork from retained checkpoints (D-035), events, narrator, notifications, delayed spectator (D-036). Not yet used on Colab |
 | Human body (Stage B), body spec, bridge v3 | missing | Phase 4 |
 | Consciousness-science indicators | missing | Phase 5. The workspace, self-model and inner voice exist but none is scored |
 | Long run report | missing | Phase 6. No life has been trained long enough to say what it learned |
@@ -103,6 +115,10 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 * The first Colab run's problems and their causes are in `docs/reports/phase1.md`.
 * A learned policy (run B, Phase 1) vocalised on 69 % of steps, which summons the caregiver. Watch it.
 * Reflex-only bodies rarely drink; no reflex leads to water.
+* Observatory: replay shows today's heat maps, not those at the replayed moment; forks start only from
+  retained checkpoints (last 5 + milestones), not from any replay moment. The views are a schematic
+  replica, not simworld's own rendering; only the eyes view shows real pixels. On a 2-vCPU Colab VM a
+  viewer with 4 views competes with the life for CPU (see docs/reports/phase3.md for numbers).
 
 ## Phase 1 changes (summary; details in docs/reports/phase1.md)
 

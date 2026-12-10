@@ -337,6 +337,38 @@ class AdapterCfg(_M):
     lexicon: str = "configs/lexicon.yaml"  # human-written syllable-word glosses for display
 
 
+class ObservatoryCfg(_M):
+    """Read-only window into a life (Phase 3). Runs in its own process; the brain only publishes."""
+
+    enabled: bool = True  # started by the CLI whenever the dashboard is on (or with force: true)
+    force: bool = False  # also start it for headless runs
+    host: str = "127.0.0.1"
+    port: int = 8766
+    record_every_s: float = 0.5  # wall seconds between state records (low rate, one-way)
+    queue_size: int = 64  # records waiting for the observatory; when full, new records are dropped
+    ghost: bool = True  # decode the world model's predicted frame (no RNG, no gradient) for the overlay
+    storage_mb: float = 2000.0  # rolling cap on the timeline (oldest unbookmarked frames go first)
+    thumb_quality: int = 70  # JPEG quality of stored eye frames
+    max_view_px: int = 960  # largest rendered view side
+    spectator_delay_s: float = 30.0  # the spectator page shows the life this many wall seconds late
+    spectator_port: int | None = None  # a second server with only the spectator page (nothing else exposed)
+    trail_records: int = 600  # path trail length (records)
+    heat_cell_m: float = 1.0
+    narrator: Literal["rule", "off"] = "rule"
+    narrator_plugin: str | None = None  # "module:function" receiving only the event stream (e.g. an LLM)
+    notify_desktop: bool = False  # notify-send for firsts and concerns
+    discord_webhook: str | None = None  # off by default: the only outbound network the project allows here
+    stress_threshold: float = 0.8
+    stress_for_s: float = 60.0  # world seconds above the threshold before a concern is raised
+    stuck_window_s: float = 60.0  # world seconds
+    stuck_path_m: float = 2.0  # moved at least this far ...
+    stuck_net_m: float = 0.3  # ... but ended up within this distance: a loop
+    governor_pressure: float = 0.5
+    gpu_mem_frac: float = 0.9  # of the 12 GB budget
+    ram_avail_frac: float = 0.1
+    bedtime_phase: tuple[float, float] = (0.72, 0.80)  # falling asleep in this day-phase window = before dark
+
+
 class Config(_M):
     run: RunCfg = Field(default_factory=RunCfg)
     world: WorldCfg = Field(default_factory=WorldCfg)
@@ -357,6 +389,7 @@ class Config(_M):
     language: LanguageCfg = Field(default_factory=LanguageCfg)
     selfmodel: SelfModelCfg = Field(default_factory=SelfModelCfg)
     adapter: AdapterCfg = Field(default_factory=AdapterCfg)
+    observatory: ObservatoryCfg = Field(default_factory=ObservatoryCfg)
 
 
 def _deep_update(base: dict, upd: dict) -> dict:

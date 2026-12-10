@@ -216,3 +216,13 @@ $("memgo").onclick = loadMemories;
 setInterval(tickFast, 500);
 setInterval(tickSlow, 3000);
 tickFast(); tickSlow(); loadMemories();
+
+// Link to the observatory (its own process and port, by default 8766). Behind Colab's proxy the port is part
+// of the host name, so swap it there; otherwise use the same host with the other port.
+(function () {
+  const a = document.getElementById("obs-link");
+  if (!a) return;
+  const port = "8766", here = location.port || "8765";
+  a.href = location.hostname.includes(here) ? location.href.replace(here, port).split("#")[0]
+    : `${location.protocol}//${location.hostname}:${port}/`;
+})();

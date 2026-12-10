@@ -26,9 +26,26 @@ def _life_loop(cfg, run_id: str | None, resume: bool, steps: int | None) -> int:
                 print(f"dashboard: http://{cfg.run.dashboard_host}:{cfg.run.dashboard_port}")
             except ImportError:
                 print("dashboard not available yet")
+        observatory = None
+        oc = cfg.observatory
+        if oc.enabled and (cfg.run.dashboard or oc.force):
+            try:  # a separate process; the life only publishes records into its queue (one-way)
+                from observatory.service import ObservatoryHandle
+
+                from .publish import Publisher
+
+                observatory = ObservatoryHandle(cfg, life.run_dir)
+                life.publisher = Publisher(oc, observatory.queue)
+                print(f"observatory: {observatory.url}"
+                      + (f" (spectator: http://{oc.host}:{oc.spectator_port})" if oc.spectator_port else ""))
+            except ImportError as e:
+                print(f"observatory not available ({e}); pip install pillow")
         print(f"life {life.run_id} running in {life.run_dir} (mode={cfg.run.mode}, bodies={life.B})")
         reason = life.run(steps)
         print(f"stopped: {reason}; deaths so far: {len(life.deaths)}")
+        if observatory is not None:
+            life.publisher = None
+            observatory.close()
         if server is not None:
             server.should_exit = True
         life.close()

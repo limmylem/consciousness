@@ -28,6 +28,7 @@ from .drives import IDX, NAMES, DriveInputs, Drives
 from .env import Env, has_world, make_envs, step_all
 from .governor import Governor
 from .logdb import LifeLog
+from .publish import Publisher
 from .seeding import seed_everything
 from .selfmodel import TRAITS, SelfModel
 from .vision_quality import VisionMonitor
@@ -98,6 +99,7 @@ class Life:
             self.mirror = checkpoint.Mirror(self.run_dir, mdir, cfg.run.keep_checkpoints, cfg.run.mirror_log_every_min)
             if resume and checkpoint.restore_from_mirror(self.run_dir, mdir):
                 print(f"restored the newest checkpoint of {rid} from the mirror {mdir}")
+        self.publisher: Publisher | None = None  # set by the CLI when the observatory runs (one-way)
         self.meter = compute.RateMeter()
         self.compute: dict[str, Any] = {}
         self._compute_t = 0.0
@@ -372,6 +374,8 @@ class Life:
         self.step += 1
         self.log.set_clock(self.step, float(nob["time"][0, 0]))
         stop = self._bookkeeping(new_obs, nob, reward, terminal, w, info, train_metrics)
+        if self.publisher is not None:
+            self.publisher.maybe_publish(self, new_obs, nob)
         self.obs = new_obs
         return stop
 
@@ -382,6 +386,8 @@ class Life:
             for e in o.get("events", []):
                 self.log.event(e["type"], e, body=b)
                 self.recent_events.append(dict(e, body=b, step=self.step))
+            if self.publisher is not None and o.get("events"):
+                self.publisher.add_events(b, self.step, o["events"])
             self._track_sleep(b, o)
         if self.step % cfg.run.metrics_every == 0:
             L = self.log
@@ -407,6 +413,8 @@ class Life:
                 L.scalar(f"agent/{k}", float(np.mean(v)))
             L.scalars(train_metrics)
             L.scalars(self.governor.stats())
+            if self.publisher is not None:
+                L.scalars(self.publisher.stats())
             if time.time() - self._compute_t >= 2.0:  # /proc and CUDA queries: every few seconds
                 self._compute_t = time.time()
                 self.compute = self.compute_stats()

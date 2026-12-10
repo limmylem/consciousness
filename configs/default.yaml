@@ -249,3 +249,31 @@ selfmodel:
 adapter:
   enabled: false
   lexicon: configs/lexicon.yaml
+observatory:  # read-only window into a life; its own process and port (Phase 3)
+  enabled: true  # started with the dashboard
+  force: false  # also for headless runs
+  host: 127.0.0.1
+  port: 8766
+  record_every_s: 0.5
+  queue_size: 64
+  ghost: true
+  storage_mb: 2000.0
+  thumb_quality: 70
+  max_view_px: 960
+  spectator_delay_s: 30.0
+  spectator_port: null  # e.g. 8767: a server with only the delayed spectator page
+  trail_records: 600
+  heat_cell_m: 1.0
+  narrator: rule
+  narrator_plugin: null  # "module:function", gets only the event stream
+  notify_desktop: false
+  discord_webhook: null  # outbound network: off unless you set it
+  stress_threshold: 0.8
+  stress_for_s: 60.0
+  stuck_window_s: 60.0
+  stuck_path_m: 2.0
+  stuck_net_m: 0.3
+  governor_pressure: 0.5
+  gpu_mem_frac: 0.9
+  ram_avail_frac: 0.1
+  bedtime_phase: [0.72, 0.80]

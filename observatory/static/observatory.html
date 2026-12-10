@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MIND observatory</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/observatory.css">
+</head>
+<body class="viz-root" data-spectator="0">
+<header>
+  <h1>MIND observatory</h1>
+  <span id="mode" class="badge live">live</span>
+  <span id="clock" class="sub"></span>
+  <span class="note">Read-only: information flows from the simulation to this page, never back. The agent is a learning
+    program with simulated drives; no claim of consciousness is made.</span>
+  <a class="sub" href="/spectator" target="_blank">spectator page</a>
+</header>
+<div class="layout">
+  <div>
+    <div class="toolbar">
+      <span class="group">views <button data-n="1">1</button><button data-n="2">2</button><button data-n="4" class="on">4</button></span>
+      <span class="group" id="overlays"></span>
+      <span class="group">heat <select id="heat"></select></span>
+      <span class="group">live fps <select id="fps"><option>1</option><option selected>2</option><option>4</option></select></span>
+    </div>
+    <div id="grid" class="grid n4"></div>
+    <div id="caption" class="caption"></div>
+    <div class="timeline">
+      <div class="toolbar">
+        <button id="live" title="back to live">&#9679; live</button>
+        <button id="back" title="one record back">&#9664;&#9664;</button>
+        <button id="play" title="play / pause replay">&#9654;</button>
+        <button id="fwd" title="one record forward">&#9654;&#9654;</button>
+        <select id="speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>64</option></select>x
+        <button id="bookmark" title="keep 30 s around this moment past the storage cap">bookmark</button>
+        <span id="pos" class="sub"></span>
+      </div>
+      <div class="track" id="track"><input type="range" id="scrub" min="0" max="0" value="0"></div>
+    </div>
+  </div>
+  <aside>
+    <section><h2>Bodies</h2><div id="bodies"></div></section>
+    <section><h2>Events</h2>
+      <div class="toolbar"><label><input type="checkbox" id="f-first" checked> firsts</label>
+        <label><input type="checkbox" id="f-concern" checked> concerns</label>
+        <label><input type="checkbox" id="f-info"> info</label></div>
+      <div id="events" class="list"></div>
+      <div class="sub">Click an event to replay it.</div>
+    </section>
+    <section><h2>Bookmarks</h2><div id="bookmarks" class="list"></div></section>
+    <section><h2>Checkpoints</h2><div id="checkpoints" class="list"></div>
+      <div class="sub" id="forkmsg">Click a checkpoint to fork a new life from it (a copy; this life is untouched).</div>
+    </section>
+    <section><h2>Observatory</h2><table id="stats"></table></section>
+  </aside>
+</div>
+<script src="/static/observatory.js"></script>
+</body>
+</html>

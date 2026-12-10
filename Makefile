@@ -3,7 +3,7 @@ PY := $(VENV)/bin/python
 CONFIG ?= configs/default.yaml
 RUN ?= latest
 
-.PHONY: setup test test-all lint life childhood speed bench ablate kill world-server immutable verify-core propose experiment approve
+.PHONY: setup test test-all lint life childhood speed obs-speed bench ablate kill world-server immutable verify-core propose experiment approve
 
 setup:
 	python3 -m venv $(VENV)
@@ -29,6 +29,9 @@ childhood:
 # steps per second of childhood mode on this machine (serial vs process worlds)
 speed:
 	$(PY) -m brain.cli speed --config $(CONFIG)
+
+obs-speed:
+	$(PY) -m observatory.bench --config $(CONFIG)
 
 bench:
 	$(PY) -m evals.run --config $(CONFIG) --run $(RUN)

@@ -268,3 +268,59 @@ kill switch work as on any machine, and the notebook stays responsive. The dashb
 127.0.0.1. It is opened through Colab's own kernel port proxy (`google.colab.kernel.proxyPort`), which is
 reachable only from the user's signed-in browser session. No third-party tunnel is used, and the repo
 had no other access mechanism. A private repository is cloned with a `GITHUB_TOKEN` Colab secret.
+
+## D-033 — The observatory renders a replica of the scene, in its own process (Phase 3)
+simworld is a 2.5D ray-caster that can only draw what a body sees; it has no second camera and
+nothing to render headless from above. The observatory therefore draws its views from a replica of
+the scene state with Pillow: the ground grid merged into rectangles, walls as translucent quads
+(painter's algorithm, clipped at the near plane), objects, bodies and the caregiver as billboards.
+The static layout (ground, walls, bushes, house) is sent once per world (at birth and on a world
+change); dynamic state goes in every record. The world's `state` command gained read-only fields
+(object size and colour, physiology, the layout on request); the bridge schema did not change.
+Views: god (orbit or free-fly), follow cam, top-down map, the agent's own eyes beside the world
+model's predicted frame, and a grid of 1, 2 or 4 views. Frames are JPEG, requested by the page at a
+low rate (2 fps per view by default, at most 10/s while the camera moves). Cost per frame here:
+god/follow 17–35 ms at 640×400, map and eyes ~5 ms.
+
+## D-034 — One-way publishing: a queue the life never waits on (Phase 3)
+The life loop calls `Publisher.maybe_publish` once per tick. At most every
+`observatory.record_every_s` = 0.5 wall-seconds it copies a record and `put_nowait`s it on a
+spawn-context queue; if the queue is full the record is dropped and counted, never waited for.
+The record is built from read-only calls: the world's `state` command and `observatory_view`, which
+reuses what `act` computed (attention, recall indices) and decodes the predicted frame under
+`no_grad`. It uses no random numbers and changes no state. `tests/test_observatory.py` runs the same seed with and
+without a publisher (a record on every step, ghost on) for in-process and worker worlds and checks
+that trajectories, weights, replay and RNG states are identical. Nothing flows back: the observatory
+process has no handle on the life, and no module in `brain/` except the launcher (`cli.py`) imports it
+(tested). The observatory starts with the dashboard (`run.dashboard`) or with `observatory.force`.
+If the life is killed, the observatory process notices the orphaning and exits.
+
+## D-035 — Timeline: SQLite with a rolling cap and permanent bookmarks; fork from checkpoints (Phase 3)
+`runs/<id>/observatory/timeline.sqlite` holds each record's state (zlib JSON), the eye frame and the
+predicted frame as JPEG thumbnails, positions, layouts, events, captions, bookmarks and the scene's
+accumulated heat maps. About 10 KB per record with 2 bodies, so the default cap
+(`observatory.storage_mb` = 2000) holds roughly 100 h at one record per 0.5 s. Past the cap the
+oldest frames and thumbnails are deleted, except inside bookmarks. Positions, layouts and events are
+kept (small), so trails and event jumps still work. Replay redraws a stored record with the stored
+layout and trail. Limitation: heat maps in replay show the current totals, not the totals at that
+moment. *Fork*: the brain's state exists only in checkpoints (the last 5 plus milestones,
+D-030), so a new life can be forked from any retained checkpoint, not from an arbitrary replay
+moment. The fork is a copy in a new run directory; the page prints the command that starts it. The
+running life is never touched.
+
+## D-036 — Events, narrator, notifications, spectator (Phase 3)
+*Events* are rules over records: firsts (grasp, food, drink, sleep, sleep in bed, falling asleep in
+the dusk window `observatory.bedtime_phase` = "bedtime anticipation", vocalisation, caregiver touch,
+first inner-voice token, curriculum gate passed), kept across observatory restarts; concerns (death,
+stress ≥ 0.8 for 60 world-s, a stuck loop of ≥ 2 m walked but ≤ 0.3 m net in 60 world-s, governor
+pressure, GPU memory near the 12 GB budget, low RAM, a Drive mirror error), which re-arm once
+cleared. "Bedtime anticipation" is a proxy: falling asleep before dark, not evidence of a plan.
+*Narrator*: rule-based captions from the record ("Body 0 is hungry and heading toward the bushes").
+An optional plugin (`observatory.narrator_plugin` = "module:function") receives copies of new events
+only, runs in the observatory process and has no path back; none is shipped and no LLM is used.
+*Notifications* (firsts and concerns, at most one per 10 s): desktop via `notify-send`, or a Discord
+webhook. The webhook is the only outbound network the project makes besides the bridge and the
+dashboard; it is off by default (`observatory.discord_webhook: null`) and sends only the event text.
+*Spectator*: `/spectator` shows the life `observatory.spectator_delay_s` = 30 s late, with no
+controls. To share it without exposing the controls, set `observatory.spectator_port`, which serves
+only the spectator page and its delayed data. Both bind 127.0.0.1 by default.

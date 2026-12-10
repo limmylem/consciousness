@@ -26,7 +26,9 @@ Upgrade phase reports: `docs/reports/`.
   see `brain/immutable.py`; checksums in `configs/immutable.sha256`. Do not
   edit those files as part of an experiment. If a human asks for a change to
   one, make it, then run `make immutable` and say so in the commit.
-- The brain must never import `dashboard/adapter.py` (display only).
+- The brain must never import `dashboard/adapter.py` (display only), nor `observatory/` (only the
+  launcher starts it). Information flows one way: the life publishes, the observatory never writes back;
+  `tests/test_observatory.py` checks that a life with and without it is identical.
 
 ## Layout
 - `bridge/`    schema.json (shared), codec, websocket server/client
@@ -35,6 +37,8 @@ Upgrade phase reports: `docs/reports/`.
                policy, memory, sleep, runtime, governor, checkpoints, logging,
                curriculum, self-model, kill switch, approval, immutable core
 - `dashboard/` FastAPI server + static front end (plain JS); display-only adapter
+- `observatory/` read-only whole-world view in its own process (replica renderer, timeline, events,
+               narrator, spectator); fed only by `brain/publish.py`
 - `lab/`       experiment loop (proposer, sandbox runner); `lab/policy.py` is core
 - `evals/`     developmental benchmarks + ablation runner
 - `configs/`   default.yaml (typed by `brain/config.py`), benchmarks.yaml
@@ -47,6 +51,7 @@ Upgrade phase reports: `docs/reports/`.
 - `make life`     life mode, real time, dashboard on http://127.0.0.1:8765
 - `make childhood` headless, accelerated, parallel worlds
 - `make speed`     steps/s of childhood mode here (serial vs process worlds)
+- `make obs-speed` steps/s with the observatory off / on / on with a viewer
 - Colab: `notebooks/run_mind.ipynb` (Drive mirror via `run.mirror_dir`, resume newest with `--resume --run latest`)
 - `make bench RUN=<id>` developmental benchmark suite on a life
 - `make ablate`   train + benchmark every ablation for the same budget

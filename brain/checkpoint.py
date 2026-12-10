@@ -188,11 +188,21 @@ def _copy_checkpoint(d: Path, dst_root: Path) -> Path:
     return dst
 
 
-def fork(src_run: Path, dst_run: Path) -> Path:
-    """Copy the latest checkpoint of src into a new run; the new life records its parent."""
-    d = latest(src_run)
-    if d is None:
-        raise FileNotFoundError(f"no checkpoint in {src_run}")
+def list_checkpoints(run_dir: Path) -> list[dict[str, Any]]:
+    out = []
+    for d in _checkpoints(ckpt_root(run_dir)):
+        st = d / "state.json"
+        out.append({"name": d.name, "step": int(d.name), "milestone": (d / MILESTONE).read_text() if is_milestone(d)
+                    else None, "saved_real_t": st.stat().st_mtime if st.exists() else None})
+    return out
+
+
+def fork(src_run: Path, dst_run: Path, name: str | None = None) -> Path:
+    """Copy a checkpoint of src (the latest, or the one named) into a new run; the new life
+    records its parent."""
+    d = latest(src_run) if name is None else ckpt_root(src_run) / name
+    if d is None or not d.is_dir() or not d.name.isdigit():
+        raise FileNotFoundError(f"no checkpoint {name or ''} in {src_run}")
     ckpt_root(dst_run).mkdir(parents=True, exist_ok=True)
     dst = _copy_checkpoint(d, ckpt_root(dst_run))
     (dst_run / "PARENT").write_text(f"{src_run.name}:{d.name}")

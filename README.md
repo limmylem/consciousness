@@ -22,13 +22,15 @@ Upgrade Phase 1 fixed the first Colab run's black vision (the body was asleep mo
 pinned arousal, collapsed workspace slots and uniform reflex inhibition; see `docs/STATUS.md` and
 `docs/reports/`. Phase 2 made long runs robust: exact resume, checkpoints mirrored to Google Drive,
 SIGTERM handling, parallel childhood worlds and a compute panel; on Colab use
-`notebooks/run_mind.ipynb`. Whether learning beats reflexes alone has **not been demonstrated yet**.
+`notebooks/run_mind.ipynb`. Phase 3 added the observatory: a separate, read-only process with a
+god view, follow cam, map, the agent's own eyes, overlays, replay, an event feed, captions and a delayed
+spectator page (http://127.0.0.1:8766 while a life runs with the dashboard). Whether learning beats reflexes alone has **not been demonstrated yet**.
 
 ## Quick start
 ```bash
 make setup      # venv + install
 make test       # fast tests (CPU only)
-python -m brain.cli life --steps 2000          # a life in real time
+python -m brain.cli life --steps 2000          # a life in real time; dashboard :8765, observatory :8766
 python -m brain.cli childhood --steps 20000    # headless, accelerated, 4 bodies
 python -m brain.cli childhood --config configs/cpu.yaml   # small brain for CPU-only machines
 python -m evals.run --run <run-id>             # developmental benchmarks

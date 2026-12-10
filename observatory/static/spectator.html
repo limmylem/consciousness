@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MIND spectator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/observatory.css">
+</head>
+<body class="viz-root" data-spectator="1">
+<header>
+  <h1>MIND</h1>
+  <span id="mode" class="badge replay">delayed</span>
+  <span id="clock" class="sub"></span>
+  <span class="note">A read-only view of a developmental learning agent with simulated drives, shown with a delay.
+    No claim of consciousness is made.</span>
+</header>
+<div class="spect">
+  <div>
+    <div id="grid" class="grid n1"></div>
+    <div id="caption" class="caption"></div>
+  </div>
+  <div class="side">
+    <div id="grid2" class="grid n1"></div>
+    <aside><section><h2>Bodies</h2><div id="bodies"></div></section>
+      <section><h2>Recent events</h2><div id="events" class="list"></div></section></aside>
+  </div>
+</div>
+<script src="/static/observatory.js"></script>
+</body>
+</html>

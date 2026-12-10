@@ -601,10 +601,22 @@ class World:
     def command(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
         """Out-of-band control: caregiver takeover, curriculum level, eval setups."""
         args = args or {}
-        if name == "state":
-            return self.debug_state() | {"objects": [
+        if name == "state":  # read-only: no RNG, no state change (the observatory relies on this)
+            out = self.debug_state() | {"objects": [
                 {"oid": o.oid, "kind": o.kind, "pos": o.pos.tolist(), "hidden": o.hidden,
-                 "held_by": o.held_by} for o in self.objs]}
+                 "held_by": o.held_by, "radius": o.radius, "height": o.height, "y_base": o.y_base,
+                 "color": list(o.color), "bush": o.bush} for o in self.objs],
+                "energy": self.energy, "hydration": self.hydration, "damage": self.damage,
+                "sleep_pressure": self.sleep_pressure, "body_temp": self.body_temp}
+            if args.get("layout"):
+                L = self.layout
+                out["layout"] = {"size": L.size, "cell": CELL, "ground": L.ground.astype(int).tolist(),
+                                 "walls": [{"a": w.a.tolist(), "b": w.b.tolist(), "height": w.height,
+                                            "color": list(w.color)} for w in L.walls],
+                                 "bushes": [b.tolist() for b in L.bushes], "house": list(L.house),
+                                 "caregiver_home": L.caregiver_home.tolist(), "level": self.cfg.level,
+                                 "day_length_s": self.cfg.day_length_s}
+            return out
         if name == "set_level":
             self.cfg = self.cfg.model_copy(update={"level": int(args["level"])})
             if args.get("regenerate"):

@@ -141,6 +141,10 @@ class LearningAgent:
         self.daydreams: list[dict[str, Any]] = []
         self.n_daydreams = 0
         self.persist_stats: dict[str, int] = {}
+        # display-only references for the observatory (never read by learning)
+        self._prior_src: tuple[torch.Tensor, torch.Tensor] | None = None
+        self._recall_idx: np.ndarray | None = None
+        self._recall_q: np.ndarray | None = None
 
     # ------------------------------------------------------------------ helpers
     def modules(self) -> list[nn.Module]:
@@ -211,12 +215,14 @@ class LearningAgent:
         dr, tf = self._t(drives, torch.float32), self._t(tfeat, torch.float32)
         tokens, e_cat = self.enc(preprocess(ot, tf))
         self.h, prior = self.rssm.img_step(self.h, self.z, self.prev_action)
+        self._prior_src = (self.h, prior.mean)  # references only: decoded by observatory_view on request
 
         # recall: what does this moment resemble?
         if cfg.memory.retrieval:
             q = torch.cat([self.h, prior.mean], -1).cpu().numpy()
-            self.mem_now, self.sim_now, _ = self.index.similar(q, cfg.memory.retrieval_k, MEM_MIN_AGE * self.B,
-                                                               self.env_steps)
+            self.mem_now, self.sim_now, self._recall_idx = self.index.similar(
+                q, cfg.memory.retrieval_k, MEM_MIN_AGE * self.B, self.env_steps)
+            self._recall_q = q
         mem, sim = self._t(self.mem_now, torch.float32), self._t(self.sim_now, torch.float32)
         inner = self._t(self.inner_tok)
         sal = salience(ot, self.prev_vision, dr, sim, tf, self._inner_sal(inner))
@@ -261,6 +267,36 @@ class LearningAgent:
                 "self_body_err": self.self_pred["body_err"], "self_intero_err": self.self_pred["intero_err"]}
         return AgentOut(parts["cont"].cpu().numpy(), parts["vocal"].cpu().numpy(),
                         parts["sleep"].long().cpu().numpy(), info)
+
+    @torch.no_grad()
+    def observatory_view(self, ghost: bool = True) -> dict[str, Any]:
+        """Read-only view of the brain's current state for the observatory.
+
+        Uses no random numbers and changes nothing (tested: a life with the observatory is
+        bit-identical to one without). The ghost is the world model's prediction of this step's
+        frame before seeing it: the vision decoder applied to the prior mean."""
+        out: dict[str, Any] = {
+            "tokens": list(TOKEN_NAMES), "salience": self.last_sal.tolist(),
+            "attention": self.last_attn.tolist() if self.ws is not None else None,
+            "recall_sim": self.sim_now.tolist(), "concept": self.concept_now.tolist(),
+            "inner": self.inner_tok.tolist(), "idle": self.idle.tolist(), "surprise": self.last_surprise.tolist(),
+            "updates": self.updates, "progress": self.progress,
+        }
+        recall: list[dict[str, float] | None] = [None] * self.B
+        idx, q = self._recall_idx, self._recall_q
+        if idx is not None and q is not None and idx.shape[1] > 0:
+            qu = q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-6)
+            for b in range(self.B):
+                sims = self.index.unit[idx[b]] @ qu[b]
+                j = int(idx[b][int(np.argmax(sims))])
+                m = self.index.meta[j]
+                recall[b] = {"body": int(m[0]), "step": int(m[1]), "world_t": float(m[2]), "sim": float(sims.max())}
+        out["recall"] = recall
+        if ghost and self._prior_src is not None:
+            h, zm = self._prior_src
+            img = self.dec.vision(torch.cat([h, zm], -1))  # (B, 3, S, S), centred on 0
+            out["ghost"] = ((img + 0.5).clamp(0, 1) * 255).round().byte().movedim(-3, -1).cpu().numpy()
+        return out
 
     def slot_similarity(self) -> float | None:
         """Mean pairwise cosine similarity of the slots' attention maps on the last step (body mean)."""
