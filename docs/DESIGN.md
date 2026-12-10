@@ -226,8 +226,19 @@ directory; it checkpoints then exits.
 Each benchmark is a function `(brain, seed) → score dict` run on fixed seeds
 and replicates, with pass thresholds in `configs/benchmarks.yaml`.
 `evals/ablate.py` trains the full agent and each ablation for the same budget
-and writes a comparison table. Curriculum stages are gates over benchmark
-results.
+and writes a comparison table.
+
+**Curriculum** (`brain/curriculum.py`, stages in `curriculum.stages`): each
+stage fixes the layout level and the caregiver's scaffolding. The default
+stages are nursery (level 0, the caregiver feeds from its pocket), weaning
+(level 0, no feeding; when the infant is hungry the caregiver walks to food and
+points at it, calling "nana"), yard (level 1, food further away, more hazards)
+and wild (level 2, no demonstrations). Every `check_every_steps` the life saves
+a checkpoint and runs the current stage's gate benchmarks on frozen copies of
+its brain. The stage advances only if every gate (`benchmark.field >= value`)
+passes. Stages never go back and never advance on a timer. Advancing
+regenerates the outdoor layout and keeps the house, time, weather and body
+state.
 
 ## 12. Safety & self-improvement
 

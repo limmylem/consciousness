@@ -121,3 +121,14 @@ Scenario benchmarks load the latest weights into a fresh one-body brain with
 learning off and beta frozen at the life's value. The retrieval index and
 concept prototypes still update during a scenario (they are part of how the
 brain perceives); this is noted rather than prevented.
+
+## D-017 — Curriculum by benchmark gates; scaffolding fades
+The brief asks for stages driven by benchmark results. Gates reuse the
+benchmark code exactly (with one seed rather than three, to keep checks
+cheap). The world level changes the outdoor layout in place rather than
+restarting the life, so memories of the house stay valid. The caregiver's
+help is part of the stage: pocket feeding is withdrawn at weaning and
+replaced by food demonstrations (walk to food, point, call). This is the
+"caregiver demonstrations" item: the caregiver shows where things are; it never
+moves the infant's body. Gate thresholds are first guesses and are not tuned
+against results.

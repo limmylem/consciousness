@@ -27,7 +27,7 @@ class Caregiver:
     pos: np.ndarray
     home: np.ndarray
     heading: float = 0.0
-    mode: str = "idle"  # idle | approach | feed | comfort | teach_fetch | teach_show | human
+    mode: str = "idle"  # idle | approach | feed | comfort | teach_fetch | teach_show | demo_food | human
     timer: float = 0.0
     target: np.ndarray | None = None
     target_obj: int | None = None
@@ -40,6 +40,11 @@ class Caregiver:
     pointing: np.ndarray | None = None
     touching: bool = False
     human: bool = False
+    # scaffolding (set by the curriculum): does the caregiver feed from its pocket,
+    # and does it demonstrate where food is when the infant is hungry?
+    feeds: bool = True
+    demonstrates: bool = False
+    demo_timer: float = 20.0
 
     # ---------- helpers
     def say(self, tokens: list[int]) -> None:
@@ -69,16 +74,26 @@ class Caregiver:
             return self._human_step(dt, agent_pos)
 
         near = float(np.hypot(*(agent_pos - self.pos)))
-        if not agent_awake and self.mode in ("approach", "comfort", "teach_fetch", "teach_show"):
+        if not agent_awake and self.mode in ("approach", "comfort", "teach_fetch", "teach_show", "demo_food"):
             self._drop_held(objs)  # let a sleeping body sleep
             self.mode, self.say_queue, self.target = "idle", [], None
-        if agent_cried and self.mode in ("idle", "teach_fetch"):
+        if agent_cried and self.mode in ("idle", "teach_fetch", "demo_food"):
             self._drop_held(objs)
             self.mode = "approach"
             ev.append({"type": "caregiver_responds"})
 
         if self.mode == "idle":
             self.teach_timer -= dt
+            self.demo_timer -= dt
+            if self.demonstrates and agent_awake and agent_energy < 0.55 and self.demo_timer <= 0:
+                self.demo_timer = 60.0
+                food = [o for o in objs if o.edible and o.kind == "fruit" and not o.hidden and o.held_by is None
+                        and np.hypot(*(o.pos - agent_pos)) < 14.0]
+                if food:
+                    self.target_obj = min(food, key=lambda o: float(np.hypot(*(o.pos - agent_pos)))).oid
+                    self.mode, self.timer = "demo_food", 0.0
+                    ev.append({"type": "caregiver_demonstrates", "oid": self.target_obj})
+                    return ev
             arrived = self.target is None or self._walk_to(self.target, dt, 0.2)
             if arrived and rng.random() < 0.02:
                 self.target = self.home + rng.uniform(-3, 3, 2)
@@ -91,7 +106,7 @@ class Caregiver:
                 self.teach_timer = float(rng.uniform(40, 80))
         elif self.mode == "approach":
             if self._walk_to(agent_pos, dt, 0.7):
-                self.mode = "feed" if (agent_energy < 0.6 and self.pocket_fruit > 0) else "comfort"
+                self.mode = "feed" if (self.feeds and agent_energy < 0.6 and self.pocket_fruit > 0) else "comfort"
                 self.timer = 0.0
         elif self.mode == "feed":
             self.timer += dt
@@ -140,6 +155,20 @@ class Caregiver:
                     if self.timer > 4.0:
                         self._drop_held(objs, toward=agent_pos)
                         self.mode = "idle"
+        elif self.mode == "demo_food":
+            # walk to the food, then stand beside it pointing and calling until the infant
+            # arrives, the food is gone, or 20 s pass. The caregiver never moves the infant.
+            o = objs[self.target_obj] if self.target_obj is not None else None
+            if o is None or o.hidden or o.held_by is not None or self.timer > 20.0:
+                self.mode, self.target = "idle", None
+            elif self._walk_to(o.pos, dt, 0.6):
+                self.pointing = o.pos.copy()
+                self.gaze = agent_pos.copy() if int(self.timer / 1.5) % 2 else o.pos.copy()
+                if self.timer % 3.0 < dt:
+                    self.say(word_tokens("nana"))
+                self.timer += dt
+                if np.hypot(*(agent_pos - o.pos)) < 0.8:
+                    self.mode, self.target = "idle", None
         return ev
 
     def _human_step(self, dt: float, agent_pos: np.ndarray) -> list[dict]:

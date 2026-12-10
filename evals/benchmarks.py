@@ -41,7 +41,8 @@ class Harness:
         self.cfg = config_with(cfg, **{"run.n_worlds": 1, "run.mode": "childhood", "run.time_multiplier": 0.0,
                                         "run.dashboard": False, "memory.capacity": 4000,
                                         "memory.index_capacity": 4000, "run.checkpoint_every_min": 1e9,
-                                        "brainstem.inhibition": False})  # beta frozen at the life's value
+                                        "brainstem.inhibition": False,
+                                        "curriculum.enabled": False})  # beta frozen at the life's value
         self.run_dir = run_dir
         self.ckpt = checkpoint.latest(run_dir) if run_dir is not None else None
         self.workdir = workdir or Path(tempfile.mkdtemp(prefix="mind-eval-"))

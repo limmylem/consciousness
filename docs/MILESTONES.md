@@ -106,14 +106,22 @@ is the ablation (the body still sleeps; no offline learning).
 **World fix:** the caregiver's voice was loud enough to wake the body; it is now below the wake threshold and
 the caregiver leaves a sleeping body alone.
 
-## M10 — dashboard (done); caregiver and curriculum (partly)
+## M10 — dashboard, caregiver and curriculum (done)
 - `dashboard/`: camera next to the world model's reconstruction, drives, workspace attention heatmap with
   salience, drive history, surprise, learning curves, reflex β, time controls, compute, kill switch,
   caregiver controls (take over, go to, come, feed, comfort, speak), memory browser with thumbnails
   (by intensity, recency, time window or drive), concept map, sleep log, deaths, benchmarks, events.
   Binds to 127.0.0.1 only (refuses other hosts).
-- Caregiver NPC is from M1. **Not built yet:** the automatic curriculum (world levels exist; nothing
-  promotes them from benchmark results) and caregiver action demonstrations.
+- Caregiver NPC is from M1.
+- Automatic curriculum (`brain/curriculum.py`, D-017): nursery → weaning → yard → wild, advanced only when
+  the stage's benchmark gates pass. Gate checks run every `curriculum.check_every_steps` on frozen copies of
+  the brain; results and advances are logged as `curriculum_check` / `curriculum_advance` events, and the
+  stage is checkpointed.
+- Caregiver food demonstrations (`demo_food`): when scaffolding says so and the infant is hungry, the
+  caregiver walks to the nearest fruit, points at it and calls "nana" until the infant arrives (≤ 20 s).
+- Tests cover gate logic, in-place layout regeneration, demonstrations and an advance with stubbed results.
+  **Not shown yet:** that any real life passes the nursery gate (foraging ≥ 0.25 with stable survival).
+  Gates are untuned first guesses.
 
 ## M11 — benchmark suite and ablation runner (done; results pending)
 - `evals/benchmarks.py`: reflex integration, foraging, object permanence (violation of expectation),

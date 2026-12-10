@@ -208,9 +208,39 @@ class GovernorCfg(_M):
     throttle_sleep_s: float = 0.01
 
 
+class StageCfg(_M):
+    """One curriculum stage: world difficulty, caregiver scaffolding, and the gate to leave it.
+
+    `gates` maps "benchmark.field" to a minimum value (booleans count as 0/1). A stage
+    with no gates is the last one.
+    """
+
+    name: str
+    level: int = 0
+    feeds: bool = True  # caregiver feeds from its pocket when the infant cries
+    demonstrates: bool = False  # caregiver walks to food and points at it when the infant is hungry
+    gates: dict[str, float] = {}
+
+
+def _default_stages() -> list[StageCfg]:
+    return [
+        StageCfg(name="nursery", level=0, feeds=True, demonstrates=False,
+                 gates={"stability.passed": 1, "foraging.score": 0.25}),
+        StageCfg(name="weaning", level=0, feeds=False, demonstrates=True,
+                 gates={"stability.passed": 1, "foraging.score": 0.5}),
+        StageCfg(name="yard", level=1, feeds=False, demonstrates=True,
+                 gates={"stability.passed": 1, "foraging.score": 0.5, "memory_use.passed": 1}),
+        StageCfg(name="wild", level=2, feeds=False, demonstrates=False),
+    ]
+
+
 class CurriculumCfg(_M):
+    """Automatic curriculum: the world gets harder only when benchmark gates pass (never on a timer)."""
+
     enabled: bool = True
     check_every_steps: int = 20_000
+    gate_seeds: list[int] = [0]  # benchmark replicates per gate check (cheap; the full suite uses 3)
+    stages: list[StageCfg] = Field(default_factory=_default_stages)
 
 
 class AdapterCfg(_M):

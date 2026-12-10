@@ -108,6 +108,7 @@ class World:
             for _ in range(2):
                 self._grow_fruit(b)
         self.events: list[dict] = []
+        self.pending_events: list[dict] = []
         return self._observe()
 
     def _grow_fruit(self, b: int) -> None:
@@ -184,7 +185,8 @@ class World:
     def step(self, action: Action) -> dict[str, Any]:
         a = action.clipped()
         dt = self.cfg.dt
-        self.events = []
+        # events raised by commands between steps (rebirth, world change) are reported now
+        self.events, self.pending_events = getattr(self, "pending_events", []), []
         self._last_sounds = self.sounds_now
         self.sounds_now = []
         self.terminal = False
@@ -465,6 +467,29 @@ class World:
         self.events.append({"type": "died", "cause": cause, "life": self.lives,
                             "world_t": self.t, "pos": self.pos.tolist()})
 
+    def _regenerate(self) -> None:
+        """Rebuild the layout at the current level, keeping time, weather and the body.
+
+        The house, bed and stove are fixed across levels; food, hazards and toys move.
+        Objects the body holds are dropped. The body stays where it is unless that
+        spot is now inside a wall, in which case it goes to the start position.
+        """
+        c = self.cfg
+        self.layout = generate(self.seed, c.size_m, c.n_bushes, c.n_objects, c.level)
+        self.objs = self.layout.objects
+        self.held = [None, None]
+        self.grip = np.zeros(2)
+        self.bush_timer = [0.0] * len(self.layout.bushes)
+        for b in range(len(self.layout.bushes)):
+            for _ in range(2):
+                self._grow_fruit(b)
+        if _wall_push(self.pos.copy(), BODY_R, self.layout.walls)[1]:
+            self.pos = self.layout.agent_start.astype(float).copy()
+        if self.caregiver is not None:
+            cg = self.caregiver
+            cg.mode, cg.target, cg.target_obj, cg.holding = "idle", None, None, None
+        self.pending_events.append({"type": "world_changed", "level": c.level})
+
     def respawn(self) -> None:
         """A new body is born at the start position. The world (time, objects) carries on."""
         self.alive = True
@@ -477,7 +502,7 @@ class World:
         self.damage, self.sleep_pressure = 0.0, 0.2
         self._dying_t = self._starve_t = 0.0
         self.taste[:] = 0
-        self.events.append({"type": "born", "life": self.lives})
+        self.pending_events.append({"type": "born", "life": self.lives})
 
     def _palm_contact(self, i: int) -> float:
         hp = self.hand_pos(i)
@@ -579,7 +604,16 @@ class World:
                  "held_by": o.held_by} for o in self.objs]}
         if name == "set_level":
             self.cfg = self.cfg.model_copy(update={"level": int(args["level"])})
+            if args.get("regenerate"):
+                self._regenerate()
             return {"level": self.cfg.level}
+        if name == "scaffold":  # curriculum: how much the caregiver helps
+            if self.caregiver is None:
+                return {"error": "no caregiver"}
+            for k in ("feeds", "demonstrates"):
+                if k in args:
+                    setattr(self.caregiver, k, bool(args[k]))
+            return {"feeds": self.caregiver.feeds, "demonstrates": self.caregiver.demonstrates}
         if name == "teleport":
             if "pos" in args:
                 self.pos = np.array(args["pos"], float)
@@ -648,7 +682,7 @@ class World:
         elif act == "feed":
             d = cg.pos - self.pos
             self._spawn_fruit_at(self.pos + d / max(np.hypot(*d), 1e-6) * 0.3)
-            self.events.append({"type": "caregiver_feeds", "by": "human"})
+            self.pending_events.append({"type": "caregiver_feeds", "by": "human"})
         elif act == "comfort":
             cg.mode, cg.timer = "comfort", 0.0
         elif act == "give":

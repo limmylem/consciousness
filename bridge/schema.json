@@ -35,5 +35,5 @@
     "error":   {"from": "world", "fields": ["message"]},
     "bye":     {"from": "brain", "fields": []}
   },
-  "commands": ["caregiver", "set_level", "spawn", "teleport", "hide_object", "move_object", "set_physiology", "set_time", "state", "respawn", "kill"]
+  "commands": ["caregiver", "set_level", "spawn", "teleport", "hide_object", "move_object", "set_physiology", "set_time", "state", "respawn", "kill", "scaffold"]
 }

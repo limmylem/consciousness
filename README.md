@@ -14,8 +14,8 @@ mechanisms that are loosely modelled on infant development; see
 ## Status
 See `docs/MILESTONES.md`. Built so far: M0–M11 — the world with all senses
 and mortality, drives and reflexes, the continuous runtime, the learning brain
-(world model, curiosity, actor-critic, memory, workspace, sleep), the dashboard
-and the benchmark suite. Still to come: the automatic curriculum, grounded
+(world model, curiosity, actor-critic, memory, workspace, sleep), the dashboard,
+the benchmark suite and a benchmark-gated curriculum. Still to come: grounded
 language and the self-model (M12), and the sandboxed experiment loop (M13).
 Whether learning beats reflexes alone has **not been demonstrated yet**.
 

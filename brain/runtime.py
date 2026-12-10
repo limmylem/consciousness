@@ -21,6 +21,7 @@ from .agent import Agent, NullAgent, Transition
 from .brainstem import Brainstem
 from .clocks import Clocks
 from .config import Config
+from .curriculum import Curriculum
 from .drives import IDX, NAMES, DriveInputs, Drives
 from .env import Env, InProcessEnv, make_env
 from .governor import Governor
@@ -77,6 +78,7 @@ class Life:
         self.achieved_multiplier = 0.0
         self.caregiver_queue: deque[tuple[int, str, dict]] = deque()
         self.learn = True  # False in evaluation: act and record, but no gradient updates
+        self.curriculum = Curriculum(cfg.curriculum)
 
         resumed = checkpoint.latest(self.run_dir) if resume else None
         if resumed is not None:
@@ -89,6 +91,8 @@ class Life:
                                      "notes": f"mode={cfg.run.mode} B={self.B}"})
             self.log.note("birth", f"life {rid} begins with {self.B} body(ies); brain params="
                                    f"{self.agent.n_params()}")
+            if cfg.curriculum.enabled:
+                self.curriculum.apply(self.envs, regenerate=self.curriculum.current.level != cfg.world.level)
 
     def _parent(self) -> str | None:
         p = self.run_dir / "PARENT"
@@ -99,7 +103,8 @@ class Life:
         return {"run_id": self.run_id, "B": self.B, "drives": self.drives.state_dict(),
                 "brainstem": self.brainstem.state_dict(), "clocks": self.clocks.state_dict(),
                 "rng": self.rng.bit_generator.state, "deaths": self.deaths,
-                "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.cfg.run.time_multiplier}
+                "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.cfg.run.time_multiplier,
+                "curriculum": self.curriculum.state_dict()}
 
     def save_checkpoint(self) -> Path:
         inproc = all(isinstance(e, InProcessEnv) for e in self.envs)
@@ -119,6 +124,8 @@ class Life:
         self.rng.bit_generator.state = st["rng"]
         self.deaths = st["deaths"]
         self.birth_world_t = np.asarray(st["birth_world_t"], np.float64)
+        if "curriculum" in st:
+            self.curriculum.load_state_dict(st["curriculum"])
         self.agent.load(d)
         worlds = checkpoint.load_worlds(d)
         if worlds is not None and all(isinstance(e, InProcessEnv) for e in self.envs):
@@ -261,10 +268,14 @@ class Life:
                 L.scalar(f"agent/{k}", float(np.mean(v)))
             L.scalars(train_metrics)
             L.scalars(self.governor.stats())
+            L.scalar("curriculum/stage", float(self.curriculum.stage))
         for rec in getattr(self.agent, "pop_daydreams", list)():
             self.log.insert("daydreams", rec)
         if self.step % cfg.run.snapshot_every == 0:
             self._snapshot(new_obs, nob, reward, w, info)
+        if (cfg.curriculum.enabled and self.learn and self.step > 0
+                and self.step % cfg.curriculum.check_every_steps == 0):
+            self.curriculum.check(self)
 
         stop: str | None = None
         for b in np.nonzero(terminal)[0]:

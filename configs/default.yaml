@@ -157,8 +157,39 @@ governor:
   max_wall_hours: null
   vram_gb: 12.0
   throttle_sleep_s: 0.01
+# Stages advance only when every gate passes (benchmark.field >= value).
 curriculum:
   enabled: true
   check_every_steps: 20000
+  gate_seeds:
+  - 0
+  stages:
+  - name: nursery
+    level: 0
+    feeds: true
+    demonstrates: false
+    gates:
+      stability.passed: 1.0
+      foraging.score: 0.25
+  - name: weaning
+    level: 0
+    feeds: false
+    demonstrates: true
+    gates:
+      stability.passed: 1.0
+      foraging.score: 0.5
+  - name: yard
+    level: 1
+    feeds: false
+    demonstrates: true
+    gates:
+      stability.passed: 1.0
+      foraging.score: 0.5
+      memory_use.passed: 1.0
+  - name: wild
+    level: 2
+    feeds: false
+    demonstrates: false
+    gates: {}
 adapter:
   enabled: false
