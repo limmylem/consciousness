@@ -1,0 +1,84 @@
+"""The learning-brain interface the runtime talks to, and a NullAgent (reflexes only)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+import numpy as np
+
+from .governor import Governor
+
+
+@dataclass
+class AgentOut:
+    cont: np.ndarray  # (B, 7) in [-1, 1]
+    vocal: np.ndarray  # (B,) int
+    sleep: np.ndarray  # (B,) int
+    info: dict[str, np.ndarray] = field(default_factory=dict)  # per-body signals (surprise, ...)
+
+
+@dataclass
+class Transition:
+    """One step for B bodies, after the action. All arrays batch-first."""
+
+    obs: dict[str, np.ndarray]  # observation the action was chosen from
+    action: np.ndarray  # (B, 7) executed (blended) action
+    vocal: np.ndarray
+    sleep: np.ndarray
+    reward: np.ndarray  # (B,) homeostatic + social reward (curiosity is added inside the brain)
+    terminal: np.ndarray  # (B,) bool: the body died on this step
+    drives: np.ndarray  # (B, 10) after the step
+    tfeat: np.ndarray  # (B, F) time features before the step
+    world_t: np.ndarray
+    real_t: float
+    reflex_weight: np.ndarray  # (B, 7) how much of each action dim came from reflexes
+
+
+class Agent(Protocol):
+    def act(self, obs: dict[str, np.ndarray], drives: np.ndarray, tfeat: np.ndarray) -> AgentOut: ...
+    def observe(self, tr: Transition) -> None: ...
+    def train(self, governor: Governor, asleep: np.ndarray) -> dict[str, float]: ...
+    def competence_probe(self, reflex_action: np.ndarray) -> np.ndarray | None: ...
+    def reset_body(self, b: int) -> None: ...
+    def n_params(self) -> int: ...
+    def save(self, path: Path) -> None: ...
+    def load(self, path: Path) -> None: ...
+    def snapshot(self) -> dict[str, Any]: ...
+
+
+class NullAgent:
+    """No learning: the policy outputs zeros, so the brainstem drives the body (M4 baseline)."""
+
+    def __init__(self, B: int):
+        self.B = B
+
+    def act(self, obs, drives, tfeat) -> AgentOut:
+        z = np.zeros(self.B, np.int64)
+        return AgentOut(np.zeros((self.B, 7), np.float32), z, z.copy(),
+                        {"surprise": np.zeros(self.B, np.float32), "progress": np.zeros(self.B, np.float32)})
+
+    def observe(self, tr: Transition) -> None:
+        pass
+
+    def train(self, governor: Governor, asleep: np.ndarray) -> dict[str, float]:
+        return {}
+
+    def competence_probe(self, reflex_action: np.ndarray) -> np.ndarray | None:
+        return None
+
+    def reset_body(self, b: int) -> None:
+        pass
+
+    def n_params(self) -> int:
+        return 0
+
+    def save(self, path: Path) -> None:
+        pass
+
+    def load(self, path: Path) -> None:
+        pass
+
+    def snapshot(self) -> dict[str, Any]:
+        return {}

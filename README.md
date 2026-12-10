@@ -12,14 +12,17 @@ mechanisms that are loosely modelled on infant development; see
 `docs/DESIGN.md` for exactly what each one computes.
 
 ## Status
-See `docs/MILESTONES.md`. Done so far: M0 (tooling) and M1 (bridge protocol,
-the Python world, a random-action agent running end to end with logging).
+See `docs/MILESTONES.md`. Done so far: M0–M4 (tooling, bridge, world with all
+senses and mortality, drives and reflexes, continuous runtime with clocks and
+checkpoints). The learning brain starts at M5.
 
 ## Quick start
 ```bash
 make setup      # venv + install
 make test       # fast tests (CPU only)
-python -m brain.cli random --config configs/default.yaml --steps 2000
+python -m brain.cli life --steps 2000          # a life in real time
+python -m brain.cli childhood --steps 20000    # headless, accelerated, 4 bodies
+python -m brain.cli kill --run latest          # kill switch
 make world-server   # serve the world over the websocket bridge
 ```
 
