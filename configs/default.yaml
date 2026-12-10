@@ -42,6 +42,7 @@ physiology:
   temp_rate: 0.005
   damage_heal: 0.016666666666666666
   min_sleep_s: 30.0
+  min_sleep_pressure_to_sleep: 0.35
   mortal: true
   death_damage: 0.98
   death_hold_s: 5.0
@@ -64,6 +65,13 @@ brainstem:
   inhibition_eval_every: 50
   inhibition_horizon: 8
   competence_ema: 0.02
+  competence_active: 0.2
+  competence_samples: 4
+  competence_z: 1.64
+  competence_margin: 0.05
+  competence_agree_tol: 0.25
+  competence_chance: 0.2
+  competence_min_evals: 20
   babble_sigma: 0.6
   babble_theta: 0.15
   babble_vocal_p: 0.03
@@ -80,6 +88,14 @@ drives:
   reward_scale: 50.0
   level_weight: 0.5
   arousal_tau: 8.0
+  arousal_habituation_tau: 1.0
+  arousal_recovery_tau: 30.0
+  arousal_gain_sound: 1.0
+  arousal_sound_onset: 0.35
+  arousal_gain_pain: 1.0
+  arousal_gain_surprise: 0.8
+  arousal_tonic_deviation: 0.3
+  self_voice_discount: 0.9
   stress_tau: 120.0
   stress_cap: 0.85
   curiosity_baseline: 0.5
@@ -97,6 +113,12 @@ neuromod:
   gamma_max: 0.995
   stress_curiosity_cut: 0.8
   social_reward_gain: 1.0
+vision:
+  enabled: true
+  exclude_blank: true
+  dark_threshold: 40.0
+  blank_std: 1.0
+  day_light: 0.5
 model:
   d_token: 128
   vision_channels: 32
@@ -112,6 +134,9 @@ workspace:
   n_slots: 6
   heads: 4
   salience_bias: true
+  diversity_weight: 0.5
+  ortho_init: true
+  query_scale: 1.0
 curiosity:
   enabled: true
   ensemble: 4

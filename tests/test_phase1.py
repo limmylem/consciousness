@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 import torch
 
-from bridge.schema import Action
 from brain.brainstem import INHIBITABLE, Brainstem
 from brain.config import config_with, load_config
 from brain.drives import IDX, NAMES, DriveInputs, Drives
@@ -14,6 +13,7 @@ from brain.memory import Replay
 from brain.runtime import Life
 from brain.vision_quality import CODE, label
 from brain.workspace import slot_similarity
+from bridge.schema import Action
 from simworld.world import World
 
 
@@ -184,7 +184,11 @@ def _check_no_unjustified_pinning(X: np.ndarray, intero: np.ndarray, since_touch
     assert (since_touch[lo[:, sn]] <= 60).all()
     assert (since_touch[hi[:, sn]] >= 300).all()
     # hormone-like signals must move and must not sit at an extreme
-    for n in ("curiosity", "arousal", "stress", "mood"):
+    # stress may rest at 0 only while nothing is wrong (small homeostatic deviation, no pain)
+    calm = (X[:, :5].max(1) < 0.5) & (X[:, IDX["pain"]] < 0.05)
+    st = IDX["stress"]
+    assert (lo[:, st] & ~calm).mean() < 0.05
+    for n in ("curiosity", "arousal", "mood"):
         j = IDX[n]
         assert (lo[:, j] | hi[:, j]).mean() < 0.05, n
     ar = X[:, IDX["arousal"]]
@@ -216,12 +220,12 @@ def test_diversity_loss_separates_slots(cfg, tmp_path):
     def run(weight: float) -> float:
         torch.manual_seed(0)
         c = config_with(cfg, **{"run.runs_dir": str(tmp_path), "train.warmup_steps": 10**9,
-                                "workspace.diversity_weight": weight, "workspace.ortho_init": False})
+                                "workspace.diversity_weight": weight, "workspace.ortho_init": True})
         life = Life(c, run_id=f"D{weight}")
         life.run(60)
         a = life.agent
         a.replay.rng = np.random.default_rng(0)
-        for _ in range(40):
+        for _ in range(60):
             loss, _, _ = a.world_model_loss(a._sample())
             a.opt_model.zero_grad()
             loss.backward()
@@ -231,15 +235,15 @@ def test_diversity_loss_separates_slots(cfg, tmp_path):
         life.close()
         return sim
 
-    assert run(1.0) < run(0.0) - 0.05
+    assert run(1.0) < run(0.0) - 0.2
 
 
 # ---------------------------------------------------------------- 1.4 reflex inhibition
 def test_inhibition_is_per_reflex(cfg):
     bs = Brainstem(cfg.brainstem, 2, np.random.default_rng(0))
     n = cfg.brainstem.competence_min_evals
-    for _ in range(n - 1):  # not enough evidence yet: nothing fades
-        bs.update_competence({"mouth": np.ones(2) * 1.0})
+    for _ in range(n - 1):  # not enough evidence yet (one evaluation per call): nothing fades
+        bs.update_competence({"mouth": np.array([1.0, np.nan])})
     assert bs.beta["mouth"] == 1.0
     for _ in range(300):
         bs.update_competence({"mouth": np.ones(2), "grasp": np.array([np.nan, np.nan]),

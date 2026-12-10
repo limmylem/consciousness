@@ -190,8 +190,9 @@ class WorkspaceCfg(_M):
     salience_bias: bool = True
     # Phase 1: slots collapsed onto the same attention pattern. Orthogonal slot-query init plus a
     # loss on the mean pairwise cosine similarity of the slots' attention maps keeps them apart.
-    diversity_weight: float = 0.1
+    diversity_weight: float = 0.5
     ortho_init: bool = True
+    query_scale: float = 1.0  # slot-query row norm / sqrt(d) with ortho_init (the old random init was ~0.1)
 
 
 class CuriosityCfg(_M):

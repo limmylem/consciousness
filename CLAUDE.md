@@ -4,7 +4,8 @@ MIND is a developmental learning agent with simulated drives, trained from
 random weights in a 3D world. **Never** write code, UI text or docs that claim
 it is conscious or sentient. Architecture of record: `docs/DESIGN.md`.
 Simplifications and choices: `docs/DECISIONS.md`. Milestone log:
-`docs/MILESTONES.md`.
+`docs/MILESTONES.md`. Current state of every part: `docs/STATUS.md` (keep it current).
+Upgrade phase reports: `docs/reports/`.
 
 ## Hard rules
 - No pretrained language/vision model in the default brain. All weights start
@@ -64,6 +65,9 @@ Simplifications and choices: `docs/DECISIONS.md`. Milestone log:
 - Metrics: `logger.scalar(name, value)` with `/`-separated names
   (`drives/hunger`, `wm/kl`, `brainstem/blend`). Both clocks are attached
   automatically.
-- Tests must not need a GPU or network.
+- Tests must not need a GPU or network. Long tests are marked `@pytest.mark.slow`
+  (`make test-all` runs them, e.g. the 100k-step drive-pinning test).
+- Vision frames are labelled by `brain/vision_quality.py`; only `blank_error` frames are kept out of
+  learning. Dark frames from sleep or night are genuine input.
 - After each milestone: tests + lint, update docs, commit, summary in
   `docs/MILESTONES.md`.

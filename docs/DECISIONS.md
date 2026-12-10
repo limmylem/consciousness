@@ -164,3 +164,49 @@ No pretrained model ships and the runtime has no network, so the optional
 adapter is a lookup over human-written glosses with the same `translate`
 interface a pretrained translator would have. It sits in `dashboard/`, so the
 brain cannot use it for decisions or learning.
+
+## D-022 — Sleep needs sleep pressure; an untrained policy is quiet (Phase 1)
+The first Colab run was mostly black because the body was mostly asleep. The actor's sleep head starts
+at P(sleep) ≈ 0.05 per step, the world accepted any sleep request from a slow body, and the
+sleep-need reflex then held sleep until sleep pressure fell below 0.1. While asleep the world sends a
+black frame. Now the world refuses sleep below `physiology.min_sleep_pressure_to_sleep` (0.35): a body
+that is not tired cannot fall asleep. A sleeping body also cannot vocalise.
+Separately, the vocal head started at P(silence) ≈ 0.63, so the newborn spoke on about 40 % of steps
+and heard itself at full loudness. Its silence bias is now 6.0 (P(silence) ≈ 0.97 at birth).
+*Cost:* sleep is now partly a physiological gate rather than purely the policy's choice; the
+threshold is a guess.
+
+## D-023 — Vision quality labels use only the observation (Phase 1)
+Frame labels (sleep, eyes_closed, night, blank_error) come from the frame itself, the asleep flag and
+eyelids, never from world ground truth, so they are the same online and in replay. "night" means
+dark but structured; "blank_error" means awake, eyes open and flat (pixel std < 1), whatever its
+brightness. Only blank_error frames are excluded from learning (vision loss masked, never the start
+of a replay window). Sleep and night frames are genuine input and are kept. The "awake daytime"
+acceptance statistic uses the world's light level from `debug`, and only for that statistic.
+The dark threshold is 40/255: the renderer's darkest awake frame (moonless night) averages ≈ 25–35,
+its darkest daytime frame ≈ 56.
+
+## D-024 — Arousal responds to change, with fast habituation and slow recovery (Phase 1)
+Arousal used to follow the *level* of loudness, pain and surprise (`max(arousal, target)`), so a
+talking caregiver, the agent's own voice or ongoing damage held it near 1. Now only the excess of
+each input over a habituating baseline drives it: sound must rise `arousal_sound_onset` above its
+baseline; pain counts only when damage increases; surprise counts above its own running level. The
+baseline rises in ~1 s and recovers over ~30 s, so repeated speech stops arousing. The agent's own
+voice is discounted by 90 % (efference copy). Spikes decay toward a tonic level (0.15 + 0.3 × homeostatic
+deviation; 0.05 asleep) with τ = 8 s.
+
+## D-025 — Workspace slot diversity (Phase 1)
+All slots shared the same salience bias and started with near-zero queries, so they attended
+identically (pairwise cosine 0.9996). Slot queries now start orthogonal with norm √d, and the world
+model loss adds `workspace.diversity_weight` × the mean pairwise cosine similarity of the slots'
+attention maps. Similarity is logged as `ws/slot_sim` (acting) and `ws/slot_sim_train`.
+
+## D-026 — Reflex inhibition per reflex, with evidence (Phase 1)
+The single competence value gave every reflex the same β (0.79 in the first run), and an untrained
+world model's imagined returns decided "learned ≥ reflex" mostly by noise. Now each reflex is evaluated
+only when it is active. The policy succeeds if its mean action already does what the reflex does on
+the reflex's dimensions (within 0.25; cry: any vocalisation) or if paired imagined rollouts show it
+clearly better (lower 1.64-σ bound of the return difference above 0.05 × return scale). Competence is
+an EMA of success, counted only above a chance level of 0.2 and only after 20 evaluations.
+β_r = max(floor_r, 1 − competence_r). Babbling has no target action, so it fades only on the value test.
+*Cost:* about 2 × 4 × (active reflexes) imagined rollouts per evaluation instead of 8.

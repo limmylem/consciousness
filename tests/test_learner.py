@@ -4,6 +4,7 @@ import torch
 from brain.config import config_with
 from brain.learner import LearningAgent
 from brain.runtime import Life
+from brain.workspace import TOKEN_NAMES
 
 
 def _cfg(cfg, tmp_path, **kw):
@@ -34,11 +35,14 @@ def test_world_model_learns_on_fixed_data(cfg, tmp_path):
     torch.manual_seed(0)
     a.rng = np.random.default_rng(0)
     a.replay.rng = np.random.default_rng(0)
-    first = [a.world_model_loss(a._sample())[1]["wm/loss"] for _ in range(3)]
-    for _ in range(60):
+    # Evaluate on one fixed batch. (Before Phase 1 this compared random batches and passed easily
+    # because most stored frames were black sleep frames; with real images batch noise is large.)
+    fixed = a._sample()
+    first = a.eval_world_model(fixed)
+    for _ in range(100):
         a.update()
-    last = [a.world_model_loss(a._sample())[1]["wm/loss"] for _ in range(3)]
-    assert np.mean(last) < 0.7 * np.mean(first)
+    last = a.eval_world_model(fixed)
+    assert last < 0.8 * first
     life.close()
 
 
@@ -82,7 +86,7 @@ def test_workspace_ablation_and_memory(cfg, tmp_path):
         snap = a.snapshot()
         if enabled:
             att = np.array(snap["attention"])
-            assert att.shape == (cfg.workspace.n_slots, 9) and np.allclose(att.sum(-1), 1, atol=1e-4)
+            assert att.shape == (cfg.workspace.n_slots, len(TOKEN_NAMES)) and np.allclose(att.sum(-1), 1, atol=1e-4)
         life.close()
 
 

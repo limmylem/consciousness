@@ -81,7 +81,7 @@ class LearningAgent:
                                    "lang_a": nn.Linear(m.d_token, lang.proj_dim),  # heard-sound projection
                                    "lang_v": nn.Linear(m.d_token, lang.proj_dim)})  # seen-scene projection
         w = cfg.workspace
-        self.ws = Workspace(m.d_token, w.n_slots, w.heads, m.embed, w.salience_bias, w.ortho_init) \
+        self.ws = Workspace(m.d_token, w.n_slots, w.heads, m.embed, w.salience_bias, w.ortho_init, w.query_scale) \
             if w.enabled else None
         self.dec = Decoders(m, feat, S)
         self.ens = Ensemble(cfg.curiosity.ensemble, feat, m.embed, m.hidden)

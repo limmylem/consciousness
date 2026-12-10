@@ -52,13 +52,13 @@ def salience(obs: dict[str, torch.Tensor], prev_vision: torch.Tensor | None, dri
 
 class Workspace(nn.Module):
     def __init__(self, d: int, n_slots: int, heads: int, embed: int, use_salience: bool = True,
-                 ortho_init: bool = False):
+                 ortho_init: bool = False, query_scale: float = 0.1):
         super().__init__()
         self.slots = nn.Parameter(torch.randn(n_slots, d) * 0.1)
-        if ortho_init:  # distinct, unit-scale queries so q.k can compete with the shared salience bias
+        if ortho_init:  # distinct query directions; row norm = query_scale * sqrt(d)
             nn.init.orthogonal_(self.slots)
-            with torch.no_grad():  # unit rows -> norm sqrt(d), the scale of the layer-normed keys
-                self.slots.mul_(d ** 0.5)
+            with torch.no_grad():
+                self.slots.mul_(query_scale * d ** 0.5)
         self.heads = heads
         self.attn = nn.MultiheadAttention(d, heads, batch_first=True)
         self.norm_kv = nn.LayerNorm(d)
