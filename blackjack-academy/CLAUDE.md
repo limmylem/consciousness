@@ -4,6 +4,7 @@ Blackjack Academy (working title: `APP_NAME` in `apps/web/src/config/app.ts`)
 is a **training tool** that teaches basic strategy and Hi-Lo card counting with
 practice chips. Architecture of record: `docs/DESIGN.md`. Choices and
 simplifications: `docs/DECISIONS.md`. Milestone log: `docs/MILESTONES.md`.
+Launch checklist: `docs/LAUNCH.md`.
 
 This project lives in the `blackjack-academy/` folder of a repository that also
 holds an unrelated Python project (MIND). Do not touch files outside this folder

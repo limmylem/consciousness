@@ -63,3 +63,99 @@ Each entry says what works, what is stubbed and what was measured.
 - Risk maths: risk of ruin, n0, losing-session probability, fan chart,
   fractional Kelly ramp recommendation; game warnings and a documented
   heuristic counting-suitability rating.
+
+## M3 — basic strategy trainer and chart view
+
+- Works: adaptive trainer (Leitner SRS per chart cell, weak/slow cells come
+  back sooner), mastery mode (200 in a row), focus filters (hard/soft/pairs),
+  keyboard H/S/D/P/R, feedback with the engine's reason and EV cost of the
+  mistake, accuracy heat map; chart view generated per rule set with legend
+  and colour-blind-safe palette.
+- Measured: keypress-to-DOM-update latency 3.5 ms (headless Chromium,
+  Playwright `flows.spec.ts`; target < 50 ms).
+
+## M4 — practice table
+
+- Works: full rounds through the engine `Round` (splits, doubles, surrender,
+  insurance decision, peek/ENHC), other players, hints, decision cost, a
+  session summary comparing expected and actual results (practice chips).
+
+## M5 — counting trainer
+
+- Works: single cards, pairs (cancellation), groups, full deck with timing,
+  multi-deck shoe with random checks, table-speed rounds with distraction
+  mode (synthesised table noise only if sound is on, visual clutter, chatter,
+  questions), drift report.
+
+## M6 — true count
+
+- Works: discard-tray estimation (half/quarter deck), conversion with four
+  rounding conventions, combined drill ending with the ramp bet, mastery
+  (20 prompts ≥ 90%).
+
+## M7 — simulator, bet ramp builder, risk
+
+- Works: ramp recommendation from simulated edge by true count and
+  fractional Kelly, editable ramp, custom simulation in a worker with
+  progress, risk panel (risk of ruin, chance of a losing session, n0, fan
+  chart) next to every profit estimate; Martingale page (flat vs Martingale,
+  300k rounds, distribution of session results).
+- Fixed in this milestone: Martingale bet after a push stayed doubled
+  (`betFor`), now keeps the last bet.
+
+## M8 — index plays
+
+- Works: Illustrious 18 + Fab 4 generated for the chosen rules (D-007),
+  SRS drill with two-choice prompts, generated index table.
+- Measured: see M2 (19/22 exact vs published S17 values, three off by one).
+
+## M9 — game selection
+
+- Works: rule presets and custom rules, house edge from the finite solver,
+  warnings (6:5, CSM, shallow penetration, no-hole-card), heuristic counting
+  rating (documented weights), quick counter simulation, "train with these
+  rules", explanation of why online games cannot be counted.
+
+## M10 — casino realism and certification
+
+- Works: casino table (three seats, dealer pace, cut card and shuffle notice,
+  distractions, count checks, decisions scored with indices at the current
+  true count, insurance by index, ramp adherence, average drift).
+  Certification exam with five sections (thresholds in `EXAM`): strategy
+  200 first decisions at table speed with no mistakes (D-013), five deck
+  counts under 30 s (D-014), a 6-deck shoe with distractions and checks
+  within ±1, 50 true count prompts ≥ 95%, 50 index prompts ≥ 95%.
+  Certificate page (print / copy as text, nothing uploaded) with a
+  disclaimer that it is not a qualification and predicts nothing at a table.
+- Stubbed: none of the exam sections; certificates are not signed or
+  verifiable (no server).
+
+## M11 — skill tree, plan, analytics, storage
+
+- Works: nine-stage path with locks, placement, daily plan, progress page
+  (accuracy, speed, SRS boxes, practice days, history), local-first Dexie
+  storage with export / import / delete.
+- Fixed: the plan generator dropped short stages (rules, variance, games)
+  from 7-day plans; found by a new unit test.
+
+## M12 — PWA, accessibility, performance, responsible use, honest copy
+
+- Works: installable PWA, offline after the first visit (e2e test with the
+  network off); axe (WCAG 2 A/AA) finds no serious or critical issues on any
+  of the 23 screens, desktop and Pixel 7 emulation; one contrast issue (text
+  on the "double" colour) found and fixed. Honest-copy checks: ESLint rule on
+  all source strings, a unit test on lesson and glossary text, and an e2e
+  test on the rendered text of every screen. Age gate, region helplines,
+  break reminders, first-run variance demo, risk next to profit.
+- Lessons: rules, variance, Hi-Lo, betting, game selection (original text,
+  all figures computed, D-015) with quizzes that pass stages; glossary.
+- Tests: engine 59 (+ slow validation suite), web unit 18, e2e 35 per device
+  profile (70 total), all passing.
+- Not measured: Lighthouse scores and real-device performance (only
+  Playwright emulation).
+
+## M13 — launch checklist
+
+- See `docs/LAUNCH.md`. Not done: payments (D-011), accounts and sync,
+  legal review of the draft Terms and Privacy pages, verification of
+  helpline numbers and ages per region.

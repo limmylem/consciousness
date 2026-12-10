@@ -78,3 +78,35 @@ any static host and offline.
 
 Stripe and entitlements are M13. Until then every module is unlocked by
 learning progress only; "Pro" modules are marked in config, nothing is charged.
+
+## D-012 Casino table and exam use the drill ramp
+
+The casino-realism table scores bet sizing against the fixed 1–12 drill ramp
+(`DRILL_RAMP` in `TrueCountDrill.tsx`), not a ramp saved from the bet ramp
+builder. Simplest consistent target; saving a personal ramp is a later step.
+
+## D-013 Exam strategy section uses first decisions
+
+"200 hands at table speed" is implemented as 200 first decisions on random
+two-card hands (every chart cell is reachable), each within
+`EXAM.strategyMaxMs`. Later decisions in a hand (after hitting) are practised
+in play mode and the casino table, not in the exam.
+
+## D-014 Exam deck counts hold back 1–4 cards
+
+A full deck always sums to 0, so each exam deck holds back 1–4 random cards
+and asks for the running count of the cards shown.
+
+## D-015 Lesson figures computed at render time
+
+Lessons quote no numbers from memory. The variance lesson runs a 100k-round
+simulation in the worker; the game selection lesson computes infinite-deck
+house edges for each rule change (labelled as infinite-deck figures); the
+rules lesson computes dealer bust chances.
+
+## D-016 End-to-end tests seed IndexedDB directly
+
+Playwright tests write settings and progress straight into the Dexie table,
+then load the app, so each screen can be tested without replaying
+onboarding. `@axe-core/playwright` bundles a newer `playwright-core`; the
+tests cast its `Page` type (runtime is compatible).

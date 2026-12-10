@@ -61,18 +61,21 @@ export function generatePlan(days: number, minutesPerDay: number, startStage: nu
   });
   for (let d = 0; d < days; d++) {
     const tasks: PlanTask[] = [];
-    const focus = bounds.find((b) => d >= Math.floor(b.start) && d < Math.ceil(b.end));
-    if (d < studyDays && focus) {
+    // Every stage whose share of the schedule overlaps this day (short plans fit several in a day).
+    const focus = bounds.filter((b) => b.start < d + 1 - 1e-9 && b.end > d + 1e-9);
+    if (d < studyDays && focus.length) {
       const reviewPool = [...done, ...bounds.filter((b) => b.end <= d).map((b) => b.s)].filter(
         (s) => s.id !== 'rules',
       );
       const reviewMin = reviewPool.length ? Math.max(3, Math.round(minutesPerDay * 0.3)) : 0;
-      tasks.push({
-        stage: focus.s.id,
-        title: TASK_TITLE[focus.s.id],
-        minutes: minutesPerDay - reviewMin,
-        route: ROUTE[focus.s.id],
-      });
+      const each = Math.max(1, Math.floor((minutesPerDay - reviewMin) / focus.length));
+      for (const f of focus)
+        tasks.push({
+          stage: f.s.id,
+          title: TASK_TITLE[f.s.id],
+          minutes: each,
+          route: ROUTE[f.s.id],
+        });
       if (reviewMin) {
         const r = reviewPool[d % reviewPool.length];
         tasks.push({

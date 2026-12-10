@@ -49,11 +49,11 @@ body {
 }
 .code-D {
   background: var(--color-act-double);
-  color: #fff;
+  color: #111;
 }
 .code-Ds {
-  background: repeating-linear-gradient(135deg, var(--color-act-double) 0 6px, #0a6d51 6px 9px);
-  color: #fff;
+  background: repeating-linear-gradient(135deg, var(--color-act-double) 0 6px, #3fb995 6px 9px);
+  color: #111;
 }
 .code-P {
   background: var(--color-act-split);
@@ -92,4 +92,28 @@ body {
 }
 .felt {
   background: radial-gradient(ellipse at top, var(--color-felt-700), var(--color-felt-900));
+}
+.prose-lesson h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin-top: 1rem;
+}
+.prose-lesson ul {
+  list-style: disc;
+  padding-left: 1.5rem;
+}
+.prose-lesson ol {
+  list-style: decimal;
+  padding-left: 1.5rem;
+}
+.prose-lesson li + li {
+  margin-top: 0.25rem;
+}
+.prose-lesson p {
+  max-width: 70ch;
+}
+.prose-lesson th,
+.prose-lesson td {
+  padding: 0.25rem 0.4rem;
+  border-bottom: 1px solid rgb(148 163 184 / 0.3);
 }

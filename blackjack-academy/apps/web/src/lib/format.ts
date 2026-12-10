@@ -22,6 +22,7 @@ export function money(x: number): string {
 }
 
 export function seconds(ms: number): string {
+  if (!Number.isFinite(ms)) return '—';
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
