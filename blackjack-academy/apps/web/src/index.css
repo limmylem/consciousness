@@ -1,0 +1,95 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --color-felt-900: #0b2a26;
+  --color-felt-800: #0f3b35;
+  --color-felt-700: #145049;
+  /* Okabe–Ito colour-blind-safe palette for actions */
+  --color-act-hit: #e69f00;
+  --color-act-stand: #f0e442;
+  --color-act-double: #009e73;
+  --color-act-split: #0072b2;
+  --color-act-surrender: #cc79a7;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+.code-H {
+  background: var(--color-act-hit);
+  color: #111;
+}
+.code-S {
+  background: var(--color-act-stand);
+  color: #111;
+}
+.code-D {
+  background: var(--color-act-double);
+  color: #fff;
+}
+.code-Ds {
+  background: repeating-linear-gradient(135deg, var(--color-act-double) 0 6px, #0a6d51 6px 9px);
+  color: #fff;
+}
+.code-P {
+  background: var(--color-act-split);
+  color: #fff;
+}
+.code-R {
+  background: var(--color-act-surrender);
+  color: #111;
+}
+.code-Rs,
+.code-Rp {
+  background: repeating-linear-gradient(135deg, var(--color-act-surrender) 0 6px, #a65a86 6px 9px);
+  color: #111;
+}
+
+@utility card {
+  @apply rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900;
+}
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-400 disabled:cursor-not-allowed disabled:opacity-40;
+}
+@utility btn-primary {
+  @apply btn bg-teal-700 text-white hover:bg-teal-600;
+}
+@utility btn-ghost {
+  @apply btn border border-slate-300 bg-transparent hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800;
+}
+@utility input {
+  @apply min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900;
+}
+@utility label {
+  @apply text-sm font-medium text-slate-600 dark:text-slate-300;
+}
+@utility muted {
+  @apply text-slate-500 dark:text-slate-400;
+}
+.felt {
+  background: radial-gradient(ellipse at top, var(--color-felt-700), var(--color-felt-900));
+}
