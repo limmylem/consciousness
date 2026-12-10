@@ -98,8 +98,8 @@ class Brainstem:
         p = np.zeros((B, 7), np.float32)
         p[:, BITE] = 1.0
         food_touch = (touch[:, 0] > 0.3) & (chem[:, 0] > 0.3)
-        a_mouth = np.maximum.reduce([chem[:, 3], food_touch * np.clip(0.5 + hunger, 0, 1),
-                                     chem[:, 5] * (thirst > 0.3)])
+        a_mouth = np.max(np.stack([chem[:, 3], food_touch * np.clip(0.5 + hunger, 0, 1),
+                                     chem[:, 5] * (thirst > 0.3)]), 0)
         prop["mouth"], act["mouth"] = p, np.clip(a_mouth, 0, 1)
 
         # grasp: palm touch closes the hand
@@ -135,8 +135,8 @@ class Brainstem:
         prop["babbling"], act["babbling"] = np.tanh(self.ou), np.ones(B, np.float32)
 
         # discrete heads: cry and babble vocalisation, sleep pressure
-        distress = np.maximum.reduce([hunger, thirst, dmg, drives[:, IDX["temperature"]],
-                                      drives[:, IDX["social_need"]]])
+        distress = np.max(np.stack([hunger, thirst, dmg, drives[:, IDX["temperature"]],
+                                      drives[:, IDX["social_need"]]]), 0)
         act["cry"] = np.clip((distress - 0.55) * 3.0, 0, 1)
         act["sleep_need"] = (intero[:, 4] >= c.sleep_force_at).astype(np.float32)
         asleep = intero[:, 5] > 0.5

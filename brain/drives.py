@@ -101,7 +101,7 @@ class Drives:
 
         # arousal: jumps up with loud sounds, pain and surprise; decays toward a baseline
         base = np.where(inp.asleep > 0, 0.05, 0.2)
-        target = np.clip(np.maximum.reduce([inp.loudness ** 2, damage, 0.6 * inp.surprise]), 0, 1)
+        target = np.clip(np.max(np.stack([inp.loudness ** 2, damage, 0.6 * inp.surprise]), 0), 0, 1)
         ar = x[:, IDX["arousal"]]
         ar = np.maximum(ar, target)
         ar = ar + (base - ar) * min(1.0, dt / c.arousal_tau)
