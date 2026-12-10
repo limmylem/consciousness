@@ -1,0 +1,269 @@
+"""Typed configuration. Every tunable of MIND lives here and in configs/default.yaml."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class _M(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RunCfg(_M):
+    seed: int = 0
+    runs_dir: str = "runs"
+    run_id: str | None = None  # None -> timestamp-based id
+    mode: Literal["life", "childhood"] = "life"
+    n_worlds: int = 1  # parallel bodies sharing one brain (childhood mode)
+    time_multiplier: float = 1.0  # world-seconds per wall-second target; <=0 = unlimited
+    max_steps: int | None = None  # stop after this many env steps (None = forever)
+    checkpoint_every_min: float = 10.0
+    metrics_every: int = 10  # env steps between metric rows
+    snapshot_every: int = 2  # env steps between dashboard snapshots
+    dashboard: bool = True
+    dashboard_host: str = "127.0.0.1"
+    dashboard_port: int = 8765
+
+
+class WorldCfg(_M):
+    backend: Literal["sim", "bridge"] = "sim"
+    url: str = "ws://127.0.0.1:8770"
+    dt: float = 0.25  # world seconds per control step
+    size_m: float = 40.0
+    image_size: int = 64
+    depth: bool = False
+    fov_deg: float = 90.0
+    day_length_s: float = 1200.0
+    weather: bool = True
+    n_bushes: int = 4
+    fruit_regrow_s: float = 120.0
+    n_objects: int = 6
+    caregiver: bool = True
+    level: int = 0  # curriculum layout level
+    start_phase: float = 0.3  # day phase at birth (0 = midnight, 0.5 = noon)
+
+
+class PhysiologyCfg(_M):
+    """Body physiology simulated in the world (rates per world-second)."""
+
+    energy_decay: float = 1.0 / 900.0  # empty in ~15 world-min without food
+    hydration_decay: float = 1.0 / 600.0
+    fruit_energy: float = 0.25
+    drink_hydration: float = 0.05  # per bite in water
+    sleep_pressure_rise: float = 1.0 / 700.0
+    sleep_pressure_fall: float = 1.0 / 120.0
+    bed_sleep_bonus: float = 1.5
+    temp_rate: float = 1.0 / 200.0
+    damage_heal: float = 1.0 / 60.0
+    min_sleep_s: float = 30.0
+
+
+class ReflexToggles(_M):
+    startle: bool = True
+    pain_withdrawal: bool = True
+    mouth: bool = True
+    grasp: bool = True
+    orienting: bool = True
+    novelty: bool = True
+    babbling: bool = True
+    sleep_need: bool = True
+
+
+class BrainstemCfg(_M):
+    enabled: bool = True
+    reflexes: ReflexToggles = Field(default_factory=ReflexToggles)
+    beta_min: float = 0.0  # floor for ordinary reflexes
+    beta_min_safety: float = 0.3  # floor for pain withdrawal and startle
+    inhibition: bool = True  # if false, beta stays at 1 (no reflex inhibition)
+    inhibition_eval_every: int = 50
+    inhibition_horizon: int = 8
+    competence_ema: float = 0.02
+    babble_sigma: float = 0.6
+    babble_theta: float = 0.15
+    babble_vocal_p: float = 0.03
+    sleep_force_at: float = 0.95
+    startle_loudness: float = 0.6
+
+
+class DrivesCfg(_M):
+    enabled: bool = True
+    # homeostatic weights / set points
+    w_hunger: float = 1.0
+    w_thirst: float = 1.0
+    w_fatigue: float = 0.6
+    w_temperature: float = 0.8
+    w_pain: float = 2.0
+    w_social: float = 0.4
+    reward_scale: float = 50.0
+    # hormone time constants (world seconds)
+    arousal_tau: float = 8.0
+    stress_tau: float = 120.0
+    stress_cap: float = 0.85
+    curiosity_baseline: float = 0.5
+    curiosity_tau: float = 60.0
+    social_rise: float = 1.0 / 600.0
+    social_fall_touch: float = 0.08
+    social_fall_voice: float = 0.01
+    mood_tau: float = 300.0
+
+
+class NeuromodCfg(_M):
+    enabled: bool = True
+    k_dopamine: float = 1.0
+    entropy_base: float = 3e-3
+    entropy_arousal_gain: float = 2.0
+    gamma_min: float = 0.95
+    gamma_max: float = 0.995
+    stress_curiosity_cut: float = 0.8
+    social_reward_gain: float = 1.0
+
+
+class ModelCfg(_M):
+    d_token: int = 128
+    vision_channels: int = 32
+    embed: int = 256
+    deter: int = 256
+    stoch: int = 32
+    hidden: int = 256
+    kl_beta: float = 1.0
+    free_nats: float = 1.0
+    max_params_millions: float = 50.0
+
+
+class WorkspaceCfg(_M):
+    enabled: bool = True
+    n_slots: int = 6
+    heads: int = 4
+    salience_bias: bool = True
+
+
+class CuriosityCfg(_M):
+    enabled: bool = True
+    ensemble: int = 4
+    weight: float = 0.3
+    progress_fast: float = 0.05
+    progress_slow: float = 0.005
+
+
+class TrainCfg(_M):
+    enabled: bool = True
+    lr_model: float = 3e-4
+    lr_actor: float = 1e-4
+    lr_critic: float = 3e-4
+    batch: int = 16
+    seq_len: int = 32
+    train_every: int = 8  # env steps (summed over bodies) per awake update
+    warmup_steps: int = 500
+    imag_horizon: int = 15
+    lam: float = 0.95
+    grad_clip: float = 100.0
+    slow_critic_tau: float = 0.02
+    device: str = "auto"
+
+
+class MemoryCfg(_M):
+    capacity: int = 100_000  # transitions per body stream (shared ring)
+    prioritised: bool = True
+    priority_alpha: float = 0.6
+    retrieval: bool = True
+    retrieval_k: int = 4
+    index_every: int = 10  # store a latent key every N steps
+    index_capacity: int = 20_000
+    concepts: int = 32
+
+
+class ImaginationCfg(_M):
+    enabled: bool = True
+    salience_threshold: float = 0.2
+    every: int = 40
+    horizon: int = 15
+
+
+class SleepCfg(_M):
+    enabled: bool = True
+    updates_per_tick: int = 4
+    prune_fraction: float = 0.05
+    dream_rollouts: int = 8
+
+
+class GovernorCfg(_M):
+    max_train_updates_per_s: float = 20.0
+    max_replay_mb: float = 4000.0
+    max_wall_hours: float | None = None
+    vram_gb: float = 12.0
+    throttle_sleep_s: float = 0.01
+
+
+class CurriculumCfg(_M):
+    enabled: bool = True
+    check_every_steps: int = 20_000
+
+
+class AdapterCfg(_M):
+    """Optional pretrained text adapter. OFF by default.
+
+    Enabling it breaks the born-from-scratch premise for the human-facing
+    display only; it must never feed decisions or learning.
+    """
+
+    enabled: bool = False
+
+
+class Config(_M):
+    run: RunCfg = Field(default_factory=RunCfg)
+    world: WorldCfg = Field(default_factory=WorldCfg)
+    physiology: PhysiologyCfg = Field(default_factory=PhysiologyCfg)
+    brainstem: BrainstemCfg = Field(default_factory=BrainstemCfg)
+    drives: DrivesCfg = Field(default_factory=DrivesCfg)
+    neuromod: NeuromodCfg = Field(default_factory=NeuromodCfg)
+    model: ModelCfg = Field(default_factory=ModelCfg)
+    workspace: WorkspaceCfg = Field(default_factory=WorkspaceCfg)
+    curiosity: CuriosityCfg = Field(default_factory=CuriosityCfg)
+    train: TrainCfg = Field(default_factory=TrainCfg)
+    memory: MemoryCfg = Field(default_factory=MemoryCfg)
+    imagination: ImaginationCfg = Field(default_factory=ImaginationCfg)
+    sleep: SleepCfg = Field(default_factory=SleepCfg)
+    governor: GovernorCfg = Field(default_factory=GovernorCfg)
+    curriculum: CurriculumCfg = Field(default_factory=CurriculumCfg)
+    adapter: AdapterCfg = Field(default_factory=AdapterCfg)
+
+
+def _deep_update(base: dict, upd: dict) -> dict:
+    out = dict(base)
+    for k, v in upd.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_update(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def set_path(d: dict, dotted: str, value: object) -> None:
+    keys = dotted.split(".")
+    for k in keys[:-1]:
+        d = d.setdefault(k, {})
+    d[keys[-1]] = value
+
+
+def load_config(path: str | Path | None = None, overrides: list[str] | None = None) -> Config:
+    """Load YAML config and apply `a.b.c=value` overrides (values parsed as YAML)."""
+    data: dict = {}
+    if path is not None:
+        with open(path) as f:
+            data = yaml.safe_load(f) or {}
+    for ov in overrides or []:
+        key, _, raw = ov.partition("=")
+        set_path(data, key.strip(), yaml.safe_load(raw))
+    return Config.model_validate(data)
+
+
+def config_with(cfg: Config, **dotted: object) -> Config:
+    """Return a copy of cfg with dotted-path overrides, e.g. config_with(c, **{'sleep.enabled': False})."""
+    data = cfg.model_dump()
+    for k, v in dotted.items():
+        set_path(data, k, v)
+    return Config.model_validate(data)

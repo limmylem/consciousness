@@ -1,0 +1,38 @@
+{
+  "protocol_version": 1,
+  "name": "mind-bridge",
+  "notes": "Single source of truth for the world <-> brain protocol. Loaded by bridge/schema.py. Shapes use 'S' for the configured image size.",
+  "observation": {
+    "vision":     {"dtype": "uint8",   "shape": ["S", "S", 3], "range": [0, 255], "doc": "egocentric RGB camera on the head"},
+    "depth":      {"dtype": "float16", "shape": ["S", "S"],    "range": [0, 1],   "optional": true, "doc": "normalised depth (distance / 20 m), only if world.depth"},
+    "audio_spec": {"dtype": "float32", "shape": [4, 16],      "range": [0, 1],   "doc": "4 frames x 16 spectral bins, log loudness"},
+    "audio_dir":  {"dtype": "float32", "shape": [3],          "range": [-1, 1],  "doc": "sin, cos (egocentric azimuth of loudest source), loudness"},
+    "touch":      {"dtype": "float32", "shape": [6],          "range": [0, 1],   "doc": "contact force per zone", "labels": ["mouth", "hand_l", "hand_r", "front", "back", "feet"]},
+    "proprio":    {"dtype": "float32", "shape": [12],         "range": [-1, 1],  "doc": "body sense", "labels": ["head_pitch", "grip_l", "grip_r", "reach", "vel_fwd", "vel_lat", "yaw_rate", "acc_x", "acc_y", "acc_z", "holding_l", "holding_r"]},
+    "chem":       {"dtype": "float32", "shape": [7],          "range": [-1, 1],  "doc": "smell and taste", "labels": ["smell", "smell_fwd", "smell_lat", "sweet", "bitter", "water", "bland"]},
+    "intero":     {"dtype": "float32", "shape": [6],          "range": [0, 1],   "doc": "physiology", "labels": ["energy", "hydration", "body_temp", "damage", "sleep_pressure", "asleep"]},
+    "time":       {"dtype": "float32", "shape": [2],          "range": [0, 1e12],"doc": "world time in seconds, warmth of light on skin [0,1]", "labels": ["world_t", "skin_light"]}
+  },
+  "observation_extra": {
+    "events": "list of {type: str, ...}; for logging and dashboards only, never fed to the brain",
+    "debug": "optional dict of world ground truth for evaluation only (positions etc.), never fed to the brain"
+  },
+  "action": {
+    "continuous": {"dtype": "float32", "shape": [7], "range": [-1, 1],
+                   "labels": ["forward", "turn", "look", "grip_l", "grip_r", "reach", "bite"]},
+    "vocal": {"dtype": "int", "n": 13, "doc": "0 = silence, 1..12 = syllable tokens"},
+    "sleep": {"dtype": "int", "n": 2,  "doc": "1 = try to lie down and sleep / stay asleep"}
+  },
+  "syllables": ["ba", "da", "ga", "ma", "na", "pa", "ta", "ka", "la", "wa", "mi", "bo"],
+  "messages": {
+    "hello":   {"from": "brain", "fields": ["protocol_version", "schema_hash", "seed", "config"]},
+    "welcome": {"from": "world", "fields": ["protocol_version", "schema_hash", "obs"]},
+    "step":    {"from": "brain", "fields": ["action"]},
+    "obs":     {"from": "world", "fields": ["obs"]},
+    "command": {"from": "brain", "fields": ["name", "args"]},
+    "ack":     {"from": "world", "fields": ["ok", "result"]},
+    "error":   {"from": "world", "fields": ["message"]},
+    "bye":     {"from": "brain", "fields": []}
+  },
+  "commands": ["caregiver", "set_level", "spawn", "teleport", "hide_object", "state"]
+}

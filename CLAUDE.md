@@ -1,0 +1,58 @@
+# CLAUDE.md — working guide for MIND
+
+MIND is a developmental learning agent with simulated drives, trained from
+random weights in a 3D world. **Never** write code, UI text or docs that claim
+it is conscious or sentient. Architecture of record: `docs/DESIGN.md`.
+Simplifications and choices: `docs/DECISIONS.md`. Milestone log:
+`docs/MILESTONES.md`.
+
+## Hard rules
+- No pretrained language/vision model in the default brain. All weights start
+  random. The optional pretrained adapter (M12) is off by default and labelled
+  as breaking the born-from-scratch premise.
+- Innate knowledge only via documented, toggleable reflexes in
+  `brain/brainstem.py`.
+- Everything reproducible from a seed (`brain/seeding.py`); every life is
+  checkpointed.
+- No network access at runtime except the world bridge (localhost by default)
+  and the dashboard bound to 127.0.0.1.
+- The world is `simworld` (Python). The brain talks to it only through
+  `brain/env.py`, either in-process or over the bridge; both paths must keep
+  working and CI green. (Godot was dropped at the user's request, see D-001.)
+- Be honest about results: if a component does not improve its benchmark,
+  write that in the milestone summary.
+- Immutable core (evaluators, governor, kill switch, approval): see
+  `brain/immutable.py`; checksums in `configs/immutable.sha256`.
+
+## Layout
+- `bridge/`    schema.json (shared), codec, websocket server/client
+- `simworld/`  the 3D world in Python (same schema), also served over ws
+- `brain/`     config, drives, brainstem, encoders, world model, workspace,
+               policy, memory, sleep, runtime, governor, checkpoints, logging
+- `dashboard/` FastAPI server + static front end (plain JS)
+- `evals/`     developmental benchmarks + ablation runner
+- `configs/`   default.yaml (typed by `brain/config.py`), benchmarks.yaml
+- `tests/`     pytest
+
+## Commands
+- `make setup`    create .venv and install
+- `make test`     pytest (fast, CPU)
+- `make lint`     ruff + mypy
+- `make life`     life mode, real time, dashboard on http://127.0.0.1:8765
+- `make childhood` headless, accelerated, parallel worlds
+- `make bench`    developmental benchmark suite
+- `make kill RUN=<id>` kill switch (checkpoint, then exit)
+- `make world-server` serve simworld over the bridge (for bridge tests)
+
+## Conventions
+- Python 3.11+, type hints, `ruff` clean. Small modules, one concept each.
+- Arrays: batch-first. Brain code is batched over B parallel bodies.
+- Config: every tunable lives in `configs/default.yaml` and
+  `brain/config.py` (pydantic). No magic numbers in modules beyond defaults.
+- Every module that can be ablated has `enabled: bool` in config.
+- Metrics: `logger.scalar(name, value)` with `/`-separated names
+  (`drives/hunger`, `wm/kl`, `brainstem/blend`). Both clocks are attached
+  automatically.
+- Tests must not need a GPU or network.
+- After each milestone: tests + lint, update docs, commit, summary in
+  `docs/MILESTONES.md`.

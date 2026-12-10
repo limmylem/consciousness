@@ -1,0 +1,156 @@
+# MIND default configuration. Typed by brain/config.py (pydantic).
+# Override on the CLI with --set a.b.c=value.
+run:
+  seed: 0
+  runs_dir: runs
+  run_id: null
+  mode: life
+  n_worlds: 1
+  time_multiplier: 1.0
+  max_steps: null
+  checkpoint_every_min: 10.0
+  metrics_every: 10
+  snapshot_every: 2
+  dashboard: true
+  dashboard_host: 127.0.0.1
+  dashboard_port: 8765
+world:
+  backend: sim
+  url: ws://127.0.0.1:8770
+  dt: 0.25
+  size_m: 40.0
+  image_size: 64
+  depth: false
+  fov_deg: 90.0
+  day_length_s: 1200.0
+  weather: true
+  n_bushes: 4
+  fruit_regrow_s: 120.0
+  n_objects: 6
+  caregiver: true
+  level: 0
+physiology:
+  energy_decay: 0.0011111111111111111
+  hydration_decay: 0.0016666666666666668
+  fruit_energy: 0.25
+  drink_hydration: 0.05
+  sleep_pressure_rise: 0.0014285714285714286
+  sleep_pressure_fall: 0.008333333333333333
+  bed_sleep_bonus: 1.5
+  temp_rate: 0.005
+  damage_heal: 0.016666666666666666
+  min_sleep_s: 30.0
+brainstem:
+  enabled: true
+  reflexes:
+    startle: true
+    pain_withdrawal: true
+    mouth: true
+    grasp: true
+    orienting: true
+    novelty: true
+    babbling: true
+    sleep_need: true
+  beta_min: 0.0
+  beta_min_safety: 0.3
+  inhibition: true
+  inhibition_eval_every: 50
+  inhibition_horizon: 8
+  competence_ema: 0.02
+  babble_sigma: 0.6
+  babble_theta: 0.15
+  babble_vocal_p: 0.03
+  sleep_force_at: 0.95
+  startle_loudness: 0.6
+drives:
+  enabled: true
+  w_hunger: 1.0
+  w_thirst: 1.0
+  w_fatigue: 0.6
+  w_temperature: 0.8
+  w_pain: 2.0
+  w_social: 0.4
+  reward_scale: 50.0
+  arousal_tau: 8.0
+  stress_tau: 120.0
+  stress_cap: 0.85
+  curiosity_baseline: 0.5
+  curiosity_tau: 60.0
+  social_rise: 0.0016666666666666668
+  social_fall_touch: 0.08
+  social_fall_voice: 0.01
+  mood_tau: 300.0
+neuromod:
+  enabled: true
+  k_dopamine: 1.0
+  entropy_base: 0.003
+  entropy_arousal_gain: 2.0
+  gamma_min: 0.95
+  gamma_max: 0.995
+  stress_curiosity_cut: 0.8
+  social_reward_gain: 1.0
+model:
+  d_token: 128
+  vision_channels: 32
+  embed: 256
+  deter: 256
+  stoch: 32
+  hidden: 256
+  kl_beta: 1.0
+  free_nats: 1.0
+  max_params_millions: 50.0
+workspace:
+  enabled: true
+  n_slots: 6
+  heads: 4
+  salience_bias: true
+curiosity:
+  enabled: true
+  ensemble: 4
+  weight: 0.3
+  progress_fast: 0.05
+  progress_slow: 0.005
+train:
+  enabled: true
+  lr_model: 0.0003
+  lr_actor: 0.0001
+  lr_critic: 0.0003
+  batch: 16
+  seq_len: 32
+  train_every: 8
+  warmup_steps: 500
+  imag_horizon: 15
+  lam: 0.95
+  grad_clip: 100.0
+  slow_critic_tau: 0.02
+  device: auto
+memory:
+  capacity: 100000
+  prioritised: true
+  priority_alpha: 0.6
+  retrieval: true
+  retrieval_k: 4
+  index_every: 10
+  index_capacity: 20000
+  concepts: 32
+imagination:
+  enabled: true
+  salience_threshold: 0.2
+  every: 40
+  horizon: 15
+sleep:
+  enabled: true
+  updates_per_tick: 4
+  prune_fraction: 0.05
+  dream_rollouts: 8
+governor:
+  max_train_updates_per_s: 20.0
+  max_replay_mb: 4000.0
+  max_wall_hours: null
+  vram_gb: 12.0
+  throttle_sleep_s: 0.01
+curriculum:
+  enabled: true
+  check_every_steps: 20000
+adapter:
+  enabled: false

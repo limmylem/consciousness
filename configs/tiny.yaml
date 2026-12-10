@@ -1,0 +1,32 @@
+# Tiny configuration for tests and CI: small model, short sequences, no dashboard.
+run:
+  dashboard: false
+  checkpoint_every_min: 1000
+world:
+  image_size: 64
+  n_objects: 3
+model:
+  d_token: 32
+  vision_channels: 8
+  embed: 64
+  deter: 64
+  stoch: 16
+  hidden: 64
+workspace:
+  n_slots: 4
+  heads: 2
+curiosity:
+  ensemble: 2
+train:
+  batch: 4
+  seq_len: 8
+  train_every: 4
+  warmup_steps: 32
+  imag_horizon: 5
+memory:
+  capacity: 2000
+  index_capacity: 500
+  concepts: 8
+brainstem:
+  inhibition_eval_every: 10
+  inhibition_horizon: 4
