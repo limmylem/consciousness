@@ -1,0 +1,24 @@
+# Small brain for CPU-only machines (about 1 M parameters). Same architecture as default.yaml.
+run:
+  dashboard: false
+model:
+  d_token: 48
+  vision_channels: 16
+  embed: 128
+  deter: 128
+  stoch: 16
+  hidden: 128
+workspace:
+  n_slots: 4
+curiosity:
+  ensemble: 3
+train:
+  batch: 8
+  seq_len: 24
+  imag_horizon: 10
+  train_every: 16
+  warmup_steps: 1000
+memory:
+  capacity: 40000
+brainstem:
+  inhibition_eval_every: 100

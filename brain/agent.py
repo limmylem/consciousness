@@ -34,6 +34,7 @@ class Transition:
     world_t: np.ndarray
     real_t: float
     reflex_weight: np.ndarray  # (B, 7) how much of each action dim came from reflexes
+    next_obs: dict[str, np.ndarray] | None = None  # observation after the step (used on death)
 
 
 class Agent(Protocol):

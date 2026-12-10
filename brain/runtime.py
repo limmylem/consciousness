@@ -227,7 +227,7 @@ class Life:
         self.agent.observe(Transition(obs=ob, action=a, vocal=vocal, sleep=sleep, reward=reward,
                                       terminal=terminal, drives=self.drives.x.copy(), tfeat=tfeat,
                                       world_t=nob["time"][:, 0].copy(), real_t=time.time(),
-                                      reflex_weight=w))
+                                      reflex_weight=w, next_obs=nob))
         train_metrics = self.agent.train(self.governor, asleep > 0.5)
 
         self.step += 1
