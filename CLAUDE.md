@@ -46,6 +46,8 @@ Upgrade phase reports: `docs/reports/`.
 - `make lint`     ruff + mypy
 - `make life`     life mode, real time, dashboard on http://127.0.0.1:8765
 - `make childhood` headless, accelerated, parallel worlds
+- `make speed`     steps/s of childhood mode here (serial vs process worlds)
+- Colab: `notebooks/run_mind.ipynb` (Drive mirror via `run.mirror_dir`, resume newest with `--resume --run latest`)
 - `make bench RUN=<id>` developmental benchmark suite on a life
 - `make ablate`   train + benchmark every ablation for the same budget
 - `configs/cpu.yaml` small brain for CPU-only machines (D-014)
@@ -71,3 +73,5 @@ Upgrade phase reports: `docs/reports/`.
   learning. Dark frames from sleep or night are genuine input.
 - After each milestone: tests + lint, update docs, commit, summary in
   `docs/MILESTONES.md`.
+- State that must survive a resume goes into a `state_dict`, the learner's `TRANSIENT` list or
+  `Life._transient`; `tests/test_phase2.py::test_resume_is_exact` fails if something is missed.

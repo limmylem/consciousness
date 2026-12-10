@@ -83,10 +83,15 @@ class Clocks:
 
     def state_dict(self) -> dict:
         return {"since": self.since.tolist(), "phase": self.phase.tolist(), "real_t": self.real_t,
-                "world_t": self.world_t.tolist()}
+                "world_t": self.world_t.tolist(), "felt_rate": self.felt_rate.tolist(),
+                "blackout": self.blackout.tolist(), "blackout_gap": self.blackout_gap.tolist(),
+                "prev_damage": self.prev_damage.tolist()}
 
     def load_state_dict(self, d: dict) -> None:
         self.since = np.asarray(d["since"], np.float64)
         self.phase = np.asarray(d["phase"], np.float64)
         self.world_t = np.asarray(d["world_t"], np.float64)
         self.real_t = float(d["real_t"])
+        for k in ("felt_rate", "blackout", "blackout_gap", "prev_damage"):  # absent in old checkpoints
+            if k in d:
+                setattr(self, k, np.asarray(d[k], np.float32))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -52,8 +53,16 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--no-adopted", action="store_true",
                        help="ignore human-approved experiment changes in configs/adopted.yaml")
         p.add_argument("--steps", type=int, default=None)
-        p.add_argument("--run", default=None, help="run id (with --resume: the life to continue)")
+        p.add_argument("--run", default=None,
+                       help="run id (with --resume: the life to continue; 'latest' or none = the newest run)")
         p.add_argument("--resume", action="store_true")
+    sp = sub.add_parser("speed", help="measure steps per second of childhood mode on this machine")
+    sp.add_argument("--config", default="configs/default.yaml")
+    sp.add_argument("--set", action="append", default=[])
+    sp.add_argument("--worlds", default="4", help="comma list of body counts, e.g. 4,8")
+    sp.add_argument("--parallel", default="serial,process", help="comma list: serial, process")
+    sp.add_argument("--seconds", type=float, default=60.0, help="measuring time per setting")
+    sp.add_argument("--warmup-steps", type=int, default=300, help="untimed steps first (learning starts)")
     k = sub.add_parser("kill", help="kill switch: the life checkpoints and exits")
     k.add_argument("--run", required=True)
     k.add_argument("--runs-dir", default="runs")
@@ -73,6 +82,14 @@ def main(argv: list[str] | None = None) -> int:
 
         request(target)
         print(f"kill switch set for {target.name}")
+        return 0
+    if a.cmd == "speed":
+        from .speedtest import run_speedtest
+
+        cfg = load_config(a.config, a.set)
+        for row in run_speedtest(cfg, [int(x) for x in a.worlds.split(",")], a.parallel.split(","),
+                                 a.seconds, a.warmup_steps):
+            print(json.dumps(row))
         return 0
     if a.cmd == "fork":
         from .checkpoint import fork
@@ -96,11 +113,24 @@ def main(argv: list[str] | None = None) -> int:
         log.close()
         return 0
     if a.cmd == "childhood":
-        upd = {"mode": "childhood", "time_multiplier": 0.0, "dashboard": False}
-        if not any(s.startswith("run.n_worlds") for s in a.set):
-            upd["n_worlds"] = 4
+        # headless, 4 bodies, unlimited speed (run.time_multiplier=null), unless set with --set
+        upd: dict = {"mode": "childhood"}
+        for key, val in (("dashboard", False), ("n_worlds", 4)):
+            if not any(s.startswith(f"run.{key}") for s in a.set):
+                upd[key] = val
         cfg = cfg.model_copy(update={"run": cfg.run.model_copy(update=upd)})
-    return _life_loop(cfg, a.run, a.resume, a.steps)
+    run_id = a.run
+    if a.resume and run_id in (None, "latest"):
+        from .checkpoint import latest_run
+
+        dirs = [Path(cfg.run.runs_dir)] + ([Path(cfg.run.mirror_dir)] if cfg.run.mirror_dir else [])
+        run_id = latest_run(*dirs)
+        if run_id is None:
+            print("nothing to resume: starting a new life")
+            a.resume = False
+        else:
+            print(f"resuming the newest life: {run_id}")
+    return _life_loop(cfg, run_id, a.resume, a.steps)
 
 
 if __name__ == "__main__":

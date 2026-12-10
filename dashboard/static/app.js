@@ -83,6 +83,36 @@ const LEARN = ["wm/loss", "reward/total", "brainstem/blend", "ac/return", "lang/
 const SURPRISE = ["agent/surprise", "wm/kl", "wm/err_vision", "wm/err_vision_lit", "wm/progress"];
 const VISION = ["vision/brightness", "vision/dark_frac_sleep", "vision/dark_frac_night", "vision/blank_error_frac"];
 const SLOTS = ["ws/slot_sim", "ws/slot_sim_train"];
+const COMPUTE = ["compute/steps_per_s", "compute/gpu_reserved_mb", "compute/ram_rss_mb", "ckpt/seconds"];
+
+function hms(sec) {
+  if (sec == null || sec < 0 || !isFinite(sec)) return "–";
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h > 0 ? `${h} h ${m} min` : `${m} min ${Math.round(sec % 60)} s`;
+}
+
+function computePanel(s) {
+  const a = s.agent || {}, c = s.compute || {};
+  const n = (k, d = 0) => fmt(c[k], d);
+  const tm = s.time_multiplier > 0 ? `×${s.time_multiplier}` : "unlimited";
+  const lines = [
+    `parameters ${a.params ?? 0} · gradient updates ${a.updates ?? 0} · replay ${a.replay ?? 0} steps · env steps ${a.env_steps ?? 0}`,
+    `speed <b>${n("compute/steps_per_s", 1)}</b> steps/s · ${n("compute/body_steps_per_s", 1)} body-steps/s · ${c.n_worlds ?? 1} world(s), ${c.parallel ?? "serial"} · world time ×${n("compute/world_speed", 1)} wall time (target ${tm})`,
+  ];
+  if (c.target_steps) {
+    const pct = 100 * (c.step ?? s.step) / c.target_steps;
+    lines.push(`progress step ${c.step ?? s.step} / ${c.target_steps} (${fmt(pct, 1)} %) · ETA ${hms(c["compute/eta_s"])}`);
+  }
+  lines.push(c["compute/gpu_total_mb"] != null
+    ? `GPU ${c.gpu ?? ""}: ${n("compute/gpu_alloc_mb")} MB in tensors · ${n("compute/gpu_reserved_mb")} MB reserved · peak ${n("compute/gpu_peak_mb")} of ${n("compute/gpu_total_mb")} MB`
+    : "GPU: none (running on CPU)");
+  lines.push(`RAM ${n("compute/ram_rss_mb")} MB used by the brain${c.parallel === "process" ? " and world workers" : ""} · ${n("compute/ram_avail_mb")} MB available of ${n("compute/ram_total_mb")} MB · ${n("compute/cpus")} CPU cores`);
+  const mir = c.mirror;
+  lines.push(`checkpoint ${c.last_checkpoint ?? "none yet"} · took ${n("ckpt/last_seconds", 1)} s · ${hms(c["ckpt/age_s"])} ago` +
+    (c.resumed_from ? ` · resumed from ${c.resumed_from} after a blackout of ${hms(c.blackout_gap_s)}` : ""));
+  lines.push(mir ? `mirror ${mir.dir}: last copied ${mir.last_ok ?? "–"}${mir.busy ? " (copying…)" : ""}${mir.error ? ` · <span class="status-dead">error: ${mir.error}</span>` : ""}` : "mirror: off (checkpoints are only on this machine)");
+  $("compute").innerHTML = lines.map((l) => `<div class="sub">${l}</div>`).join("");
+}
 
 async function tickFast() {
   try {
@@ -100,8 +130,7 @@ async function tickFast() {
     const vq = s.vision_quality || {};
     $("visq").textContent = vq.reason ? `frame brightness ${fmt(vq.brightness, 0)} / 255 · ${vq.dark ? "dark" : "lit"} · label: ${vq.reason}` : "";
     $("timeinfo").textContent = `time multiplier ${s.time_multiplier} · felt-time rate ${fmt(s.felt_rate)} · circadian sin/cos ${fmt(s.time_features?.[5])}/${fmt(s.time_features?.[6])} · blackout ${fmt(s.time_features?.[7])}`;
-    const a = s.agent || {};
-    $("compute").innerHTML = `<div class="sub">parameters ${a.params ?? 0} · gradient updates ${a.updates ?? 0} · replay ${a.replay ?? 0} steps · env steps ${a.env_steps ?? 0}</div>`;
+    computePanel(s);
     $("cginfo").textContent = dbg.caregiver ? `caregiver ${dbg.caregiver.human ? "(human)" : "(NPC)"} mode ${dbg.caregiver.mode} at ${dbg.caregiver.pos.map((x) => fmt(x, 1)).join(", ")}` : "no caregiver";
     const lives = (s.deaths || []);
     $("deaths").innerHTML = `<div class="sub">body ${dbg.alive === false ? '<span class="status-dead">dead</span>' : "alive"} · life #${dbg.lives ?? 1} · deaths so far ${lives.length}</div>`;
@@ -112,7 +141,7 @@ async function tickFast() {
 
 async function tickSlow() {
   try {
-    const m = await get("/api/metrics?names=" + encodeURIComponent([...DRIVES.map((d) => "drives/" + d), ...LEARN, ...SURPRISE, ...VISION, ...SLOTS, "vision/awake_day_bright_frac", "vision/blank_error_count", "governor/pressure"].join(",")));
+    const m = await get("/api/metrics?names=" + encodeURIComponent([...DRIVES.map((d) => "drives/" + d), ...LEARN, ...SURPRISE, ...VISION, ...SLOTS, ...COMPUTE, "vision/awake_day_bright_frac", "vision/blank_error_count", "governor/pressure"].join(",")));
     sparkGroup($("vision-sparks"), VISION, m);
     sparkGroup($("slot-sparks"), SLOTS, m);
     const last = (n) => { const r = m[n] || []; return r.length ? r[r.length - 1][2] : null; };
@@ -122,7 +151,8 @@ async function tickSlow() {
     sparkGroup($("learn-sparks"), LEARN, m);
     sparkGroup($("surprise-sparks"), SURPRISE, m);
     const p = m["governor/pressure"] || [];
-    $("compute").innerHTML += `<div class="sub">governor pressure ${fmt(p.length ? p[p.length - 1][2] : 0)} (share of update requests denied by the budget)</div>`;
+    $("compute-gov").textContent = `governor pressure ${fmt(p.length ? p[p.length - 1][2] : 0)} (share of update requests denied by the budget)`;
+    sparkGroup($("compute-sparks"), COMPUTE, m);
     table($("sleeps"), await get("/api/table/sleeps?limit=8"), [["body", "body", 0], ["start_world_t", "start", 0], ["end_world_t", "end", 0], ["updates", "updates", 0], ["wm_loss_before", "WM loss before", 2], ["wm_loss_after", "after", 2], ["dreams", "dreams", 0]]);
     table($("bench"), await get("/api/table/benchmarks?limit=12"), [["name", "benchmark"], ["variant", "variant"], ["score", "score", 3], ["passed", "pass", 0]]);
     drawConcepts(await get("/api/concepts"));

@@ -186,3 +186,17 @@ Report: `docs/reports/phase0.md`, `docs/reports/phase1.md`. State of every part:
 - The old "world model learns on fixed data" test passed only because frames were black; it now
   measures a fixed batch. A pre-existing failing test (attention shape 9 vs 10 tokens) was fixed.
 - **Not shown:** that learning beats reflexes; that diverse slots or per-reflex β help any benchmark.
+
+## Upgrade Phase 2 — robust long runs on Colab (done; notebook not yet run on Colab)
+Report: `docs/reports/phase2.md`. Decisions D-027 … D-032.
+- **Exact resume:** a life split by a checkpoint continues bit for bit (weights, replay, drives, clocks,
+  world). After a real resume the brain gets the blackout flag and log(gap).
+- **Checkpoints:** every 5 min, atomic, keep 5 + milestones (50k steps, curriculum advances), replay saved
+  as incremental immutable chunks, run id / seed / git commit / config inside, SIGTERM → checkpoint → exit.
+- **Drive:** background mirror (`run.mirror_dir`) with restore after a VM reset; `--resume --run latest`.
+- **Childhood:** worlds in worker processes (`world.parallel: process`), time multiplier honoured, compute
+  panel with steps/s, ETA, GPU memory and RAM; `make speed`.
+- **Measured (CPU, 4 cores):** default brain 4.9 body-steps/s with 4 bodies; reflex-only worlds 1.9–2.2×
+  faster in worker processes, but with learning on, workers gave ≤4 % because updates take ~90 % of a step.
+  SIGTERM lost nothing; SIGKILL lost less than one checkpoint interval.
+- **Not shown:** T4 speed and the notebook on real Colab/Drive (no GPU or Drive here).

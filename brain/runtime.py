@@ -6,6 +6,8 @@ drives, clocks and recurrent state are per body.
 
 from __future__ import annotations
 
+import random
+import signal
 import threading
 import time
 from collections import deque
@@ -16,14 +18,14 @@ import numpy as np
 
 from bridge.schema import OBS_KEYS, Action, load_schema
 
-from . import checkpoint, killswitch
+from . import checkpoint, compute, killswitch
 from .agent import Agent, NullAgent, Transition
 from .brainstem import INHIBITABLE, Brainstem
 from .clocks import Clocks
 from .config import Config
 from .curriculum import Curriculum
 from .drives import IDX, NAMES, DriveInputs, Drives
-from .env import Env, InProcessEnv, make_env
+from .env import Env, has_world, make_envs, step_all
 from .governor import Governor
 from .logdb import LifeLog
 from .seeding import seed_everything
@@ -62,7 +64,7 @@ class Life:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.rng = seed_everything(cfg.run.seed)
         self.log = LifeLog(self.run_dir / "life.sqlite")
-        self.envs: list[Env] = envs or [make_env(cfg) for _ in range(self.B)]
+        self.envs: list[Env] = envs or make_envs(cfg, self.B)
         self.drives = Drives(cfg.drives, self.B)
         self.brainstem = Brainstem(cfg.brainstem, self.B, self.rng)
         self.clocks = Clocks(self.B, cfg.world.day_length_s, self.rng)
@@ -71,6 +73,8 @@ class Life:
         self.governor.check_params(self.agent.n_params())
         self.step = 0
         self.kill_event = threading.Event()
+        self.ckpt_event = threading.Event()
+        self._next_t: float | None = None
         self.paused = threading.Event()
         self.lock = threading.Lock()
         self.snapshot: dict[str, Any] = {}
@@ -86,6 +90,23 @@ class Life:
         self.curriculum = Curriculum(cfg.curriculum)
         self.selfmodel = SelfModel(cfg.selfmodel, self.B)
         self.vision = VisionMonitor(cfg.vision.dark_threshold, cfg.vision.day_light)
+        self.meta = {"run_id": rid, "seed": cfg.run.seed, "git_commit": checkpoint.git_commit(),
+                     "mode": cfg.run.mode, "n_worlds": self.B}
+        self.mirror: checkpoint.Mirror | None = None
+        if cfg.run.mirror_dir:
+            mdir = Path(cfg.run.mirror_dir) / rid
+            self.mirror = checkpoint.Mirror(self.run_dir, mdir, cfg.run.keep_checkpoints, cfg.run.mirror_log_every_min)
+            if resume and checkpoint.restore_from_mirror(self.run_dir, mdir):
+                print(f"restored the newest checkpoint of {rid} from the mirror {mdir}")
+        self.meter = compute.RateMeter()
+        self.compute: dict[str, Any] = {}
+        self._compute_t = 0.0
+        self.last_ckpt_name: str | None = None
+        self.milestone_pending: str | None = None
+        self.stop_signal: str | None = None
+        self.last_ckpt_seconds = 0.0
+        self.resumed_from: str | None = None
+        self.blackout_gap_s: float | None = None
 
         resumed = checkpoint.latest(self.run_dir) if resume else None
         if resumed is not None:
@@ -110,17 +131,51 @@ class Life:
         return {"run_id": self.run_id, "B": self.B, "drives": self.drives.state_dict(),
                 "brainstem": self.brainstem.state_dict(), "clocks": self.clocks.state_dict(),
                 "rng": self.rng.bit_generator.state, "deaths": self.deaths,
-                "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.cfg.run.time_multiplier,
+                "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.time_multiplier,
                 "curriculum": self.curriculum.state_dict(), "selfmodel": self.selfmodel.state_dict(),
-                "vision": self.vision.state_dict()}
+                "vision": self.vision.state_dict(), "meta": self.meta, "config": self.cfg.model_dump()}
 
-    def save_checkpoint(self) -> Path:
-        inproc = all(isinstance(e, InProcessEnv) for e in self.envs)
-        envs = self.envs if inproc else None
+    def _transient(self) -> dict[str, Any]:
+        """Per-step state that JSON cannot hold; with it a resumed life continues bit-for-bit."""
+        return {"obs": self.obs, "surprise_ema": self.surprise_ema, "sleep_start": self.sleep_start,
+                "episodes": self.selfmodel.episodes, "np_global": np.random.get_state(),
+                "py_random": random.getstate()}
+
+    def _child_pids(self) -> list[int]:
+        pool = getattr(self.envs[0], "pool", None) if self.envs else None
+        return list(getattr(pool, "pids", []))
+
+    def compute_stats(self) -> dict[str, Any]:
+        target = self.cfg.run.target_steps or self.cfg.run.max_steps
+        out = compute.stats(self.meter, self.step, self.B, target, self.dt, self._child_pids())
+        out["compute/time_multiplier"] = self.time_multiplier
+        out["ckpt/last_seconds"] = self.last_ckpt_seconds
+        out["ckpt/age_s"] = time.time() - self.last_ckpt
+        if self.mirror is not None:
+            out.update(self.mirror.stats())
+        return out
+
+    def save_checkpoint(self, milestone: str | None = None, final: bool = False) -> Path:
+        t0 = time.time()
+        envs = self.envs if all(has_world(e) for e in self.envs) else None
         self.log.flush()
-        d = checkpoint.save(self.run_dir, self.step, self._state(), self.agent, envs)  # type: ignore[arg-type]
+        d = checkpoint.save(self.run_dir, self.step, self._state(), self.agent, envs,  # type: ignore[arg-type]
+                            keep=self.cfg.run.keep_checkpoints, transient=self._transient(), milestone=milestone)
         self.last_ckpt = time.time()
-        self.log.note("checkpoint", f"saved {d.name}")
+        self.last_ckpt_seconds = self.last_ckpt - t0
+        self.last_ckpt_name = d.name
+        stats = getattr(self.agent, "persist_stats", {})
+        self.log.note("checkpoint", f"saved {d.name}" + (f" (milestone: {milestone})" if milestone else "")
+                      + f" in {self.last_ckpt_seconds:.1f} s; replay chunks written {stats.get('chunks_written', 0)}")
+        self.log.scalar("ckpt/seconds", self.last_ckpt_seconds)
+        if self.mirror is not None:
+            if final:
+                self.mirror.wait()
+            self.mirror.submit(d, force_log=final)
+            if final:
+                self.mirror.wait()
+                if self.mirror.last_error:
+                    self.log.note("mirror", f"mirror copy failed: {self.mirror.last_error}")
         return d
 
     def _restore(self, d: Path) -> None:
@@ -138,22 +193,52 @@ class Life:
             self.selfmodel.load_state_dict(st["selfmodel"])
         if "vision" in st:
             self.vision.load_state_dict(st["vision"])
-        self.agent.load(d)
+        old_commit = st.get("meta", {}).get("git_commit")
+        if old_commit and old_commit != self.meta["git_commit"]:
+            self.log.note("code", f"resuming a checkpoint made with {old_commit} on code {self.meta['git_commit']}")
+        self.agent.load(d, store=checkpoint.ckpt_root(self.run_dir) / checkpoint.STORE)
+        tr = checkpoint.load_transient(d)
         worlds = checkpoint.load_worlds(d)
-        if worlds is not None and all(isinstance(e, InProcessEnv) for e in self.envs):
+        if worlds is not None and all(has_world(e) for e in self.envs):
             for e, w in zip(self.envs, worlds):
                 e.world = w  # type: ignore[attr-defined]
-            self.obs = [w._observe() for w in worlds]
-        else:
+            # the saved observation, not a fresh one: observing again would consume world rng
+            self.obs = tr["obs"] if "obs" in tr else [w._observe() for w in worlds]
+        else:  # a bridge world cannot be checkpointed: the body starts again in a new world
             self.obs = [e.reset(self.cfg.run.seed + i) for i, e in enumerate(self.envs)]
+        if tr:
+            self.surprise_ema = np.asarray(tr["surprise_ema"], np.float32)
+            self.sleep_start = list(tr["sleep_start"])
+            self.selfmodel.episodes = list(tr["episodes"])
+            np.random.set_state(tr["np_global"])
+            random.setstate(tr["py_random"])
+        self.log.set_clock(self.step, float(self.obs[0]["time"][0]))
         gap = time.time() - float(st["saved_real_t"])
-        self.clocks.wake_from_blackout(gap)
-        self.log.note("blackout", f"resumed from {d.name} after a gap of {gap:.1f} s")
-        self.log.event("blackout", {"gap_real_s": gap, "checkpoint": d.name})
+        self.resumed_from, self.blackout_gap_s = d.name, gap
+        if self.cfg.run.blackout_signal:
+            self.clocks.wake_from_blackout(gap)
+        self.log.note("blackout", f"resumed from {d.name} after a gap of {gap:.1f} s"
+                                  + ("" if self.cfg.run.blackout_signal else " (blackout signal off)"))
+        self.log.event("blackout", {"gap_real_s": gap, "checkpoint": d.name, "signal": self.cfg.run.blackout_signal})
 
     # ------------------------------------------------------------------ control (thread-safe)
     def kill(self) -> None:
         self.kill_event.set()
+
+    def request_checkpoint(self) -> None:
+        """Thread-safe: the life loop saves at the next step (never while a step is half done)."""
+        self.ckpt_event.set()
+
+    @property
+    def time_multiplier(self) -> float:
+        m = self.cfg.run.time_multiplier
+        if m is None:
+            return 1.0 if self.cfg.run.mode == "life" else 0.0
+        return m
+
+    def _on_signal(self, signum: int, frame: Any) -> None:
+        self.stop_signal = signal.Signals(signum).name
+        self.kill_event.set()  # the loop stops at the next step and the finally-block checkpoints
 
     def caregiver(self, body: int, action: str, args: dict | None = None) -> None:
         self.caregiver_queue.append((body, action, args or {}))
@@ -162,25 +247,39 @@ class Life:
     def run(self, max_steps: int | None = None) -> str:
         max_steps = max_steps if max_steps is not None else self.cfg.run.max_steps
         start_step, t0 = self.step, time.time()
+        self.meter.reset()
         world_t0 = float(np.mean([o["time"][0] for o in self.obs]))
         reason = "max_steps"
+        prev_handler = None
+        if self.cfg.run.handle_sigterm and threading.current_thread() is threading.main_thread():
+            prev_handler = signal.signal(signal.SIGTERM, self._on_signal)
+        ms = self.cfg.run.milestone_every_steps
         try:
             while max_steps is None or self.step - start_step < max_steps:
                 if self.kill_event.is_set() or (self.step % 10 == 0 and killswitch.requested(self.run_dir)):
-                    reason = "killed"
+                    reason = "sigterm" if self.stop_signal == "SIGTERM" else "killed"
                     break
                 if self.governor.out_of_time():
                     reason = "out_of_time"
                     break
                 if self.paused.is_set():
+                    self.meter.reset()
                     time.sleep(0.05)
                     continue
                 outcome = self.tick()
                 if outcome is not None:
                     reason = outcome
                     break
-                self._pace(t0, start_step)
-                if (time.time() - self.last_ckpt) / 60.0 >= self.cfg.run.checkpoint_every_min:
+                self._pace()
+                self.meter.mark(self.step)
+                if ms and self.step % ms == 0:
+                    self.milestone_pending = self.milestone_pending or f"step {self.step}"
+                if self.milestone_pending:
+                    self.save_checkpoint(milestone=self.milestone_pending)
+                    self.milestone_pending = None
+                elif (self.ckpt_event.is_set()
+                      or (time.time() - self.last_ckpt) / 60.0 >= self.cfg.run.checkpoint_every_min):
+                    self.ckpt_event.clear()
                     self.save_checkpoint()
         finally:
             wall = time.time() - t0
@@ -188,18 +287,28 @@ class Life:
             self.achieved_multiplier = world / max(wall, 1e-9)
             self.log.note("stop", f"reason={reason} steps={self.step - start_step} wall={wall:.1f}s "
                                   f"multiplier={self.achieved_multiplier:.2f}")
-            self.save_checkpoint()
+            self.save_checkpoint(final=True)
             if reason == "killed":
                 killswitch.clear(self.run_dir)
+            if prev_handler is not None:
+                signal.signal(signal.SIGTERM, prev_handler)
             self.log.flush()
         return reason
 
-    def _pace(self, t0: float, start_step: int) -> None:
-        m = self.cfg.run.time_multiplier
-        if self.cfg.run.mode != "life" or m <= 0:
+    def _pace(self) -> None:
+        """Hold world time to `time_multiplier` x wall time (life and childhood alike).
+
+        Paced step by step, so a speed change from the dashboard takes effect at once; after a
+        stall (a long checkpoint, a pause) the life does not race to catch up."""
+        m = self.time_multiplier
+        if m <= 0:
+            self._next_t = None
             return
-        target = (self.step - start_step) * self.dt / m
-        ahead = target - (time.time() - t0)
+        now = time.time()
+        if self._next_t is None or now - self._next_t > 1.0:
+            self._next_t = now
+        self._next_t += self.dt / m
+        ahead = self._next_t - time.time()
         if ahead > 0:
             time.sleep(ahead)
 
@@ -225,7 +334,7 @@ class Life:
             if outcomes:
                 bs.update_competence(outcomes)
 
-        new_obs = [e.step(Action(a[i], int(vocal[i]), int(sleep[i]))) for i, e in enumerate(self.envs)]
+        new_obs = step_all(self.envs, [Action(a[i], int(vocal[i]), int(sleep[i])) for i in range(B)])
         nob = stack_obs(new_obs)
         terminal = np.array([bool(o.get("terminal", False)) for o in new_obs])
 
@@ -298,6 +407,10 @@ class Life:
                 L.scalar(f"agent/{k}", float(np.mean(v)))
             L.scalars(train_metrics)
             L.scalars(self.governor.stats())
+            if time.time() - self._compute_t >= 2.0:  # /proc and CUDA queries: every few seconds
+                self._compute_t = time.time()
+                self.compute = self.compute_stats()
+                L.scalars({k: v for k, v in self.compute.items() if isinstance(v, float)})
             L.scalar("curriculum/stage", float(self.curriculum.stage))
             if cfg.selfmodel.enabled:
                 for k, v in self.selfmodel.traits().items():
@@ -317,7 +430,11 @@ class Life:
             self._snapshot(new_obs, nob, reward, w, info)
         if (cfg.curriculum.enabled and self.learn and self.step > 0
                 and self.step % cfg.curriculum.check_every_steps == 0):
+            stage = self.curriculum.stage
             self.curriculum.check(self)
+            if self.curriculum.stage != stage and cfg.run.milestone_on_curriculum:
+                self.milestone_pending = f"curriculum stage {self.curriculum.stage}"
+
 
         stop: str | None = None
         for b in np.nonzero(terminal)[0]:
@@ -361,7 +478,7 @@ class Life:
         snap = {
             "run_id": self.run_id, "step": self.step, "real_t": time.time(),
             "world_t": nob["time"][:, 0].tolist(), "mode": self.cfg.run.mode,
-            "time_multiplier": self.cfg.run.time_multiplier,
+            "time_multiplier": self.time_multiplier,
             "vision": nob["vision"][0], "audio": nob["audio_spec"][0].tolist(),
             "touch": nob["touch"][0].tolist(), "intero": nob["intero"][0].tolist(),
             "drives": {n: float(self.drives.x[0, IDX[n]]) for n in NAMES},
@@ -377,6 +494,14 @@ class Life:
             "deaths": self.deaths[-20:], "events": list(self.recent_events)[-30:],
             "debug": new_obs[0].get("debug", {}), "paused": self.paused.is_set(),
             "agent": self.agent.snapshot(),
+            "compute": dict(self.compute, gpu=compute.gpu_name(), n_worlds=self.B,
+                            parallel=self.cfg.world.parallel, step=self.step,
+                            target_steps=self.cfg.run.target_steps or self.cfg.run.max_steps,
+                            last_checkpoint=self.last_ckpt_name or self.resumed_from,
+                            resumed_from=self.resumed_from, blackout_gap_s=self.blackout_gap_s,
+                            mirror=None if self.mirror is None else {
+                                "dir": str(self.mirror.mirror_run), "last_ok": self.mirror.last_ok,
+                                "error": self.mirror.last_error, "busy": self.mirror.busy}),
         }
         with self.lock:
             self.snapshot = snap

@@ -100,7 +100,8 @@ class LearningAgent:
         self.rng = np.random.default_rng(cfg.run.seed + 7)
         self.replay = Replay(B, cfg.memory.capacity, S, len(DRIVE_NAMES), N_TIME_FEATURES, self.rng,
                              cfg.memory.priority_alpha, cfg.memory.prioritised,
-                             extra={"mem": (feat,), "mem_sim": (), "inner": (), "bright": (), "vis_blank": ()})
+                             extra={"mem": (feat,), "mem_sim": (), "inner": (), "bright": (), "vis_blank": ()},
+                             chunk=cfg.memory.persist_chunk)
         if cfg.vision.enabled and cfg.vision.exclude_blank:
             self.replay.exclude_key = "vis_blank"  # blank_error frames never start a replay window
         self.index = LatentIndex(cfg.memory.index_capacity, feat, self.rng)
@@ -139,6 +140,7 @@ class LearningAgent:
         self.holdout: dict[str, torch.Tensor] | None = None
         self.daydreams: list[dict[str, Any]] = []
         self.n_daydreams = 0
+        self.persist_stats: dict[str, int] = {}
 
     # ------------------------------------------------------------------ helpers
     def modules(self) -> list[nn.Module]:
@@ -735,7 +737,15 @@ class LearningAgent:
         return res
 
     # ------------------------------------------------------------------ persistence
-    def save(self, path: Path) -> None:
+    # per-step state that is not weights or memory; saved so a resumed life continues exactly
+    TRANSIENT = ("prev_vision", "last_drives", "last_tfeat", "last_surprise", "last_reward", "mem_now", "sim_now",
+                 "concept_now", "last_sal", "last_attn", "idle", "inner_prev", "since_train", "sleep_rec",
+                 "was_asleep", "holdout", "self_pred", "n_daydreams", "last_metrics")
+
+    def save(self, path: Path, store: Path | None = None) -> None:
+        rng: dict[str, Any] = {"np": self.rng.bit_generator.state, "torch": torch.get_rng_state()}
+        if torch.cuda.is_available():
+            rng["cuda"] = torch.cuda.get_rng_state_all()
         torch.save({
             "nets": {k: mod.state_dict() for k, mod in zip(self.MODULE_NAMES, self.modules())},
             "opts": {k: o.state_dict() for k, o in (("model", self.opt_model), ("ens", self.opt_ens),
@@ -746,10 +756,14 @@ class LearningAgent:
                       "ema": [self.surprise_mean.value, self.loss_fast.value, self.loss_slow.value,
                               self.intr_scale.value, self.ret_scale.value]},
             "index": self.index.state_dict(), "concepts": self.concepts.state_dict(),
+            "transient": {k: getattr(self, k) for k in self.TRANSIENT}, "rng": rng,
         }, path / "brain.pt")
-        self.replay.save(path / "replay.npz")
+        if store is None:
+            self.replay.save(path / "replay.npz")
+        else:
+            self.persist_stats = self.replay.save_incremental(path, store)
 
-    def load(self, path: Path) -> None:
+    def load(self, path: Path, store: Path | None = None) -> None:
         d = torch.load(path / "brain.pt", map_location=self.device, weights_only=False)
         for k, mod in zip(self.MODULE_NAMES, self.modules()):
             mod.load_state_dict(d["nets"][k])
@@ -765,7 +779,16 @@ class LearningAgent:
          self.intr_scale.value, self.ret_scale.value) = s["ema"]
         self.index.load_state_dict(d["index"])
         self.concepts.load_state_dict(d["concepts"])
-        if (path / "replay.npz").exists():
+        for k, v in d.get("transient", {}).items():
+            setattr(self, k, v)
+        if "rng" in d:
+            self.rng.bit_generator.state = d["rng"]["np"]  # shared with replay, index and concepts
+            torch.set_rng_state(d["rng"]["torch"].cpu())
+            if "cuda" in d["rng"] and torch.cuda.is_available():
+                torch.cuda.set_rng_state_all([s.cpu() for s in d["rng"]["cuda"]])
+        if (path / "replay_manifest.json").exists() and store is not None:
+            self.replay.load_incremental(path, store)
+        elif (path / "replay.npz").exists():
             self.replay.load(path / "replay.npz")
 
     def snapshot(self) -> dict[str, Any]:

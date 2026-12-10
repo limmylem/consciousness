@@ -210,3 +210,61 @@ clearly better (lower 1.64-σ bound of the return difference above 0.05 × retur
 an EMA of success, counted only above a chance level of 0.2 and only after 20 evaluations.
 β_r = max(floor_r, 1 − competence_r). Babbling has no target action, so it fades only on the value test.
 *Cost:* about 2 × 4 × (active reflexes) imagined rollouts per evaluation instead of 8.
+
+## D-027 — Exact resume (Phase 2)
+A checkpoint now holds everything a step depends on: weights, optimiser state, replay, index and
+concepts, the learner's per-step state (last observation features, recalled memory, sleep records,
+held-out batch …), the numpy RNG shared by replay/index/concepts, torch's CPU and CUDA RNG, numpy's and
+Python's global RNG, the full clock and brainstem state, and the last observation itself. The world is
+pickled (with its RNG) and the saved observation is used instead of observing again, because observing
+consumes world RNG. Tested: 70 steps + checkpoint + a new Life + 90 steps is bit-identical to 160
+steps straight (weights, replay, drives, clocks, world). The test fails if any of the learner's
+per-step state, the saved observation or the RNG state is left out.
+*Two things are not reproducible by design:* the governor's token bucket counts wall time (with a
+finite update budget the number of updates per step depends on machine speed, resumed or not), and
+after a resume the blackout signal (`run.blackout_signal`, default on) tells the brain about the gap,
+which changes what it does next. The exactness test turns the signal off and lifts the budget.
+
+## D-028 — Replay is checkpointed incrementally, as immutable chunks (Phase 2)
+The default replay buffer is 1.4 GB in memory. Compressing all of it every five minutes would stall
+the life and fill Drive. The ring is cut into chunks of `memory.persist_chunk` = 2048 rows per body.
+A save writes only the chunks touched since the last save, each to a new file in
+`ckpt/replay_store/`, and a checkpoint lists the files it uses. Files are never overwritten, so an older
+checkpoint stays valid. After each save, files that no retained checkpoint lists are deleted.
+Priorities change after a row is written (sleep pruning), so the whole priority array (0.4 MB) is saved
+every time. Measured on the default config: 10k rows → 1.4 s; 1.2k more rows → 0.6 s (4 chunks).
+
+## D-029 — A background mirror instead of writing checkpoints straight to Drive (Phase 2)
+On Colab the life writes checkpoints to the VM's local disk, which is fast, and a `Mirror` thread copies
+each finished checkpoint, the chunks it needs and (every 15 min, and at every stop) the SQLite life log
+to `run.mirror_dir` on Drive. Each copy goes to a temporary name and is then renamed. If the previous
+copy is still running, a new checkpoint is not mirrored (it is counted in `ckpt/mirror_skipped`);
+the next one is. A stop waits for the copy. On resume, if the mirror's newest checkpoint is newer
+than the local one (a fresh VM), it is copied back first. *Worst-case loss:* the checkpoint interval
+plus one mirror copy.
+
+## D-030 — Retention: the last K checkpoints plus milestones (Phase 2)
+`run.keep_checkpoints` = 5 regular checkpoints; milestone checkpoints (a `MILESTONE` file inside) are
+never pruned: every `run.milestone_every_steps` = 50 000 steps and on every curriculum advance.
+`state.json` carries run id, seed, git commit (`+dirty` if tracked files differ) and the full config;
+resuming on different code is noted in the life log. Default checkpoint interval: 10 → 5 min.
+
+## D-031 — Parallel worlds in worker processes; time multiplier per mode (Phase 2)
+`world.parallel: process` runs the bodies' worlds in spawned worker processes (`world.workers`, default
+min(bodies, cores)). All step requests are sent before any reply is read, so the worlds step concurrently.
+Each world keeps its own RNG, so observations are identical to in-process worlds (tested).
+Checkpoints fetch the pickled worlds from the workers. The default stays `serial`: on a 4-core CPU the
+learning brain takes about 90 % of a step, so the workers gave 0–4 %. Reflex-only stepping is
+1.9× faster with 4 worlds and 2.2× with 8. The notebook measures both on the user's GPU.
+`run.time_multiplier` is now `null` by default, meaning per mode: life 1.0 and childhood unlimited.
+A number is honoured in both modes. Pacing is step by step, so a speed change from the dashboard
+takes effect at once and a long checkpoint does not cause a catch-up burst. The dashboard's
+"Checkpoint now" used to save from the web server thread while the life loop kept running. It now
+sets a flag that the loop handles between steps.
+
+## D-032 — Colab: the CLI in a subprocess, the dashboard through Colab's port proxy (Phase 2)
+`notebooks/run_mind.ipynb` runs `python -m brain.cli` as a background process, so SIGTERM and the
+kill switch work as on any machine, and the notebook stays responsive. The dashboard stays bound to
+127.0.0.1. It is opened through Colab's own kernel port proxy (`google.colab.kernel.proxyPort`), which is
+reachable only from the user's signed-in browser session. No third-party tunnel is used, and the repo
+had no other access mechanism. A private repository is cloned with a `GITHUB_TOKEN` Colab secret.

@@ -9,6 +9,9 @@ what death looks like (no continuation after it).
 
 from __future__ import annotations
 
+import json
+import os
+import time
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +33,7 @@ def encode_action(cont: np.ndarray, vocal: np.ndarray, sleep: np.ndarray) -> np.
 class Replay:
     def __init__(self, B: int, capacity: int, image_size: int, n_drives: int, n_tfeat: int,
                  rng: np.random.Generator, alpha: float = 0.6, prioritised: bool = True,
-                 extra: dict[str, tuple[int, ...]] | None = None):
+                 extra: dict[str, tuple[int, ...]] | None = None, chunk: int = 2048):
         self.B = B
         self.T = max(capacity // B, 64)
         self.rng = rng
@@ -57,6 +60,12 @@ class Replay:
         self.ptr = np.zeros(B, np.int64)
         self.size = np.zeros(B, np.int64)
         self.total_added = 0
+        # incremental persistence: the ring is cut into chunks; only chunks written since the last
+        # checkpoint are saved again (see save_incremental)
+        self.chunk = max(1, min(chunk, T))
+        self.n_chunks = -(-T // self.chunk)
+        self.dirty = np.zeros((B, self.n_chunks), bool)
+        self.stored: dict[str, str] = {}  # "b,c" -> file name in the chunk store
 
     @property
     def nbytes(self) -> int:
@@ -71,6 +80,7 @@ class Replay:
             self.data[k][b, i] = v
         self.ptr[b] = (i + 1) % self.T
         self.size[b] = min(self.size[b] + 1, self.T)
+        self.dirty[b, i // self.chunk] = True
         self.total_added += 1
         return i
 
@@ -136,3 +146,60 @@ class Replay:
         for k in self.data:
             if f"d_{k}" in z:  # fields added later (e.g. vision flags) keep their zero default
                 self.data[k] = z[f"d_{k}"]
+        self.dirty[:] = True
+        self.stored = {}
+
+    # ------------------------------------------------------------------ incremental persistence
+    def _filled_chunks(self, b: int) -> int:
+        return -(-int(self.size[b]) // self.chunk)
+
+    def save_incremental(self, ckpt_dir: Path, store: Path) -> dict[str, int]:
+        """Write the chunks changed since the last save into `store` (a run-level directory of
+        immutable files) and a manifest + priorities into `ckpt_dir`.
+
+        Chunk files are never overwritten (a new name per save), so an older checkpoint stays
+        valid until checkpoint.gc_store removes files no retained checkpoint refers to.
+        Priorities change after rows are written (sleep pruning), so they are saved whole.
+        """
+        store.mkdir(parents=True, exist_ok=True)
+        tag = f"{time.time_ns():x}"
+        written = 0
+        for b in range(self.B):
+            for c in range(self._filled_chunks(b)):
+                key = f"{b},{c}"
+                if not self.dirty[b, c] and key in self.stored and (store / self.stored[key]).exists():
+                    continue
+                lo, hi = c * self.chunk, min((c + 1) * self.chunk, self.T)
+                name = f"b{b}_c{c}_{tag}.npz"
+                tmp = store / f".tmp-{name}"
+                with open(tmp, "wb") as f:
+                    np.savez_compressed(f, **{k: v[b, lo:hi] for k, v in self.data.items() if k != "priority"})  # type: ignore[arg-type]
+                os.replace(tmp, store / name)
+                self.stored[key] = name
+                self.dirty[b, c] = False
+                written += 1
+        with open(ckpt_dir / "replay_meta.npz", "wb") as f:
+            np.savez_compressed(f, priority=self.data["priority"], ptr=self.ptr, size=self.size,
+                                total=np.array(self.total_added))
+        (ckpt_dir / "replay_manifest.json").write_text(json.dumps(
+            {"B": self.B, "T": self.T, "chunk": self.chunk, "files": dict(self.stored)}))
+        return {"chunks_written": written, "chunks_total": len(self.stored)}
+
+    def load_incremental(self, ckpt_dir: Path, store: Path) -> None:
+        man = json.loads((ckpt_dir / "replay_manifest.json").read_text())
+        if (man["B"], man["T"], man["chunk"]) != (self.B, self.T, self.chunk):
+            raise ValueError(f"replay shape in checkpoint {man['B']}x{man['T']}/{man['chunk']} does not match "
+                             f"this brain's {self.B}x{self.T}/{self.chunk}")
+        z = np.load(ckpt_dir / "replay_meta.npz")
+        self.ptr, self.size, self.total_added = z["ptr"].copy(), z["size"].copy(), int(z["total"])
+        self.data["priority"][:] = z["priority"]
+        self.stored = {}
+        self.dirty[:] = False
+        for key, name in man["files"].items():
+            b, c = (int(x) for x in key.split(","))
+            lo = c * self.chunk
+            with np.load(store / name) as cz:
+                for k in self.data:
+                    if k in cz:  # fields added later keep their zero default
+                        self.data[k][b, lo: lo + len(cz[k])] = cz[k]
+            self.stored[key] = name

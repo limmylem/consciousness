@@ -22,9 +22,19 @@ class RunCfg(_M):
     run_id: str | None = None  # None -> timestamp-based id
     mode: Literal["life", "childhood"] = "life"
     n_worlds: int = 1  # parallel bodies sharing one brain (childhood mode)
-    time_multiplier: float = 1.0  # world-seconds per wall-second target; <=0 = unlimited
+    # world-seconds per wall-second target; <=0 = unlimited; None = per mode (life 1.0, childhood unlimited)
+    time_multiplier: float | None = None
     max_steps: int | None = None  # stop after this many env steps (None = forever)
-    checkpoint_every_min: float = 10.0
+    checkpoint_every_min: float = 5.0
+    keep_checkpoints: int = 5  # newest regular checkpoints kept (milestones are kept forever)
+    milestone_every_steps: int | None = 50_000  # also a milestone on every curriculum advance
+    milestone_on_curriculum: bool = True
+    # second copy of every checkpoint (e.g. Google Drive on Colab), written in a background thread
+    mirror_dir: str | None = None
+    mirror_log_every_min: float = 15.0  # how often the life log (SQLite) is copied to the mirror
+    blackout_signal: bool = True  # after a resume the brain is told it was away, and for how long
+    handle_sigterm: bool = True  # SIGTERM -> checkpoint, then exit (Colab/preemption)
+    target_steps: int | None = None  # for the ETA in the compute panel (None = max_steps)
     metrics_every: int = 10  # env steps between metric rows
     snapshot_every: int = 2  # env steps between dashboard snapshots
     dashboard: bool = True
@@ -48,6 +58,9 @@ class WorldCfg(_M):
     caregiver: bool = True
     level: int = 0  # curriculum layout level
     start_phase: float = 0.3  # day phase at birth (0 = midnight, 0.5 = noon)
+    # childhood with several bodies: step the worlds in worker processes ('process') or in turn
+    parallel: Literal["serial", "process"] = "serial"
+    workers: int = 0  # worker processes for 'process' (0 = min(bodies, CPU cores))
 
 
 class PhysiologyCfg(_M):
@@ -230,6 +243,7 @@ class MemoryCfg(_M):
     index_every: int = 10  # store a latent key every N steps
     index_capacity: int = 20_000
     concepts: int = 32
+    persist_chunk: int = 2048  # replay rows per file in the incremental checkpoint store
 
 
 class ImaginationCfg(_M):

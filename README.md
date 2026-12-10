@@ -20,7 +20,9 @@ learning, an inner voice and a descriptive self-model (M12), and a sandboxed
 experiment loop with human approval and a checksummed immutable core (M13).
 Upgrade Phase 1 fixed the first Colab run's black vision (the body was asleep most of the time),
 pinned arousal, collapsed workspace slots and uniform reflex inhibition; see `docs/STATUS.md` and
-`docs/reports/`. Whether learning beats reflexes alone has **not been demonstrated yet**.
+`docs/reports/`. Phase 2 made long runs robust: exact resume, checkpoints mirrored to Google Drive,
+SIGTERM handling, parallel childhood worlds and a compute panel; on Colab use
+`notebooks/run_mind.ipynb`. Whether learning beats reflexes alone has **not been demonstrated yet**.
 
 ## Quick start
 ```bash

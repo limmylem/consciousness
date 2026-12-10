@@ -204,7 +204,7 @@ def create_app(life: Any) -> FastAPI:
             life.log.note("control", "kill switch pressed on the dashboard")
             life.kill()
         elif act == "checkpoint":
-            threading.Thread(target=life.save_checkpoint, daemon=True).start()
+            life.request_checkpoint()  # saved by the life loop between steps
         else:
             raise HTTPException(400, f"unknown action {act!r}")
         return {"ok": True}

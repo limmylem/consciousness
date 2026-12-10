@@ -234,7 +234,10 @@ class Brainstem:
 
     def state_dict(self) -> dict:
         return {"beta": self.beta, "competence": self.competence, "ou": self.ou.tolist(),
-                "competence_r": self.competence_r, "evals_r": self.evals_r}
+                "competence_r": self.competence_r, "evals_r": self.evals_r,
+                "prev_loud": self.prev_loud.tolist(), "prev_damage": self.prev_damage.tolist(),
+                "startle_t": self.startle_t.tolist(),
+                "prev_small": None if self.prev_small is None else self.prev_small.tolist()}
 
     def load_state_dict(self, d: dict) -> None:
         self.beta = dict(d["beta"])
@@ -243,3 +246,8 @@ class Brainstem:
         if "competence_r" in d:
             self.competence_r.update({k: float(v) for k, v in d["competence_r"].items()})
             self.evals_r.update({k: int(v) for k, v in d["evals_r"].items()})
+        for k in ("prev_loud", "prev_damage", "startle_t"):  # absent in old checkpoints
+            if k in d:
+                setattr(self, k, np.asarray(d[k], np.float32))
+        if d.get("prev_small") is not None:
+            self.prev_small = np.asarray(d["prev_small"], np.float64)

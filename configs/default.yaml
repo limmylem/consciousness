@@ -7,9 +7,17 @@ run:
   run_id: null
   mode: life
   n_worlds: 1
-  time_multiplier: 1.0
+  time_multiplier: null  # world-s per wall-s; null = per mode (life 1.0, childhood unlimited); <=0 unlimited
   max_steps: null
-  checkpoint_every_min: 10.0
+  checkpoint_every_min: 5.0
+  keep_checkpoints: 5  # newest regular checkpoints kept; milestones are never pruned
+  milestone_every_steps: 50000  # plus a milestone on every curriculum advance
+  milestone_on_curriculum: true
+  mirror_dir: null  # e.g. /content/drive/MyDrive/mind/runs on Colab (background copy)
+  mirror_log_every_min: 15.0
+  blackout_signal: true  # after a resume the brain receives log(gap) and a blackout flag
+  handle_sigterm: true  # SIGTERM -> checkpoint, then exit
+  target_steps: null  # ETA target in the compute panel (null = max_steps)
   metrics_every: 10
   snapshot_every: 2
   dashboard: true
@@ -31,6 +39,8 @@ world:
   caregiver: true
   level: 0
   start_phase: 0.3
+  parallel: serial  # 'process': step the bodies' worlds in worker processes (childhood)
+  workers: 0  # worker processes for 'process' (0 = min(bodies, CPU cores))
 physiology:
   energy_decay: 0.0011111111111111111
   hydration_decay: 0.0016666666666666668
@@ -168,6 +178,7 @@ memory:
   index_every: 10
   index_capacity: 20000
   concepts: 32
+  persist_chunk: 2048  # replay rows per file in the incremental checkpoint store
 imagination:
   enabled: true
   salience_threshold: 0.2
