@@ -281,6 +281,10 @@ Views: god (orbit or free-fly), follow cam, top-down map, the agent's own eyes b
 model's predicted frame, and a grid of 1, 2 or 4 views. Frames are JPEG, requested by the page at a
 low rate (2 fps per view by default, at most 10/s while the camera moves). Cost per frame here:
 god/follow 17–35 ms at 640×400, map and eyes ~5 ms.
+Rendering is the only part that can slow the life, by competing for CPU: on 2 cores, a viewer with
+4 views at 2 fps cost 12 % (docs/reports/phase3.md). The observatory process therefore runs at
+`nice` 10 (`observatory.nice`). Rendering is held to `observatory.render_budget` = 20 % of one core,
+counted as CPU time; beyond that, page requests wait. Repeated requests for the same record are cached.
 
 ## D-034 — One-way publishing: a queue the life never waits on (Phase 3)
 The life loop calls `Publisher.maybe_publish` once per tick. At most every

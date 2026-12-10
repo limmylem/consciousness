@@ -33,7 +33,38 @@ and none were dropped. A full queue drops records instead of blocking (`test_ful
 
 ### (b) Speed
 
-BENCH
+`python -m observatory.bench` (`make obs-speed`) runs the same seed in three modes: **off**, **on**
+(observatory process running and publishing, no viewer) and **on + viewer** (a separate process acting
+as a browser, pulling god, follow, map and eyes at 640×400, 2 fps each = 8 frames/s). Childhood mode,
+`configs/cpu.yaml`, 4 bodies, learning on (warm-up 100), 150 warm-up steps then 200–300 timed steps.
+Modes are interleaved in rotating order. Every run does identical work (determinism, above). This
+machine: 4 CPU cores, no GPU. The publisher's own cost is 3.3–4.5 ms per record, at about 1.3 records per
+wall-second: **under 1 % of the life's time**.
+
+| Run | Cores | off | on | on + viewer | frames/s served |
+|---|---|---|---|---|---|
+| 1, 3 repeats (before the fix below; one "on" run overlapped a type check) | 4 | 3.92 | 3.74 (−4.4 %) | 3.91 (−0.3 %) | 8.0 |
+| 2, 3 repeats (before the fix; test suite running on the other 2 cores) | 2 | 6.95 | 7.41 (+6.7 %) | 6.12 (**−11.9 %**) | 8.0 |
+| 3, 5 repeats, idle machine, **after the fix** | 2 | 7.09 | 7.27 (+2.6 %) | 7.18 (+1.3 %) | 8.0 |
+
+Median steps/s; the per-run numbers are in `phase3/bench_*.json`.
+
+**What run 2 showed.** With only 2 cores (a Colab VM has 2 vCPUs), the life lost 12 % to the
+observatory's rendering, not to publishing. **The fix:** the observatory process runs at `nice` 10,
+so it yields the CPU to the life. Rendering is held to `observatory.render_budget` = 20 % of one core
+of CPU time; beyond that, viewers wait for frames and the life does not. Identical requests for the
+same record are served from a cache. A first version of the budget counted wall time and throttled
+viewers to 2.5 frames/s under contention; it now counts the render thread's CPU time, and the viewer
+gets its full 8 frames/s.
+
+**Result, honestly stated.** After the fix, on 2 cores the medians are within 5 % (+2.6 % on, +1.3 %
+on + viewer), so criterion (b) is met by the median. The runs with a viewer are bimodal, though:
+three of five were at the "off" speed and two were 12–14 % slower (6.27 and 6.09 steps/s). By the mean,
+on + viewer is −4.6 %, just inside the limit. Run-to-run noise without the observatory was ±5 % (6.56–7.55).
+In this benchmark the "browser" is a process on the same two cores. On Colab the browser runs on the user's
+machine, so only the observatory's rendering competes there. **Not measured:** a T4 run, where the brain's
+work moves to the GPU and the CPU is freer. With no viewer open the observatory costs nothing measurable in
+any run. To be safe on a small VM, close the page or use fewer views or a lower fps.
 
 ## Screenshots
 

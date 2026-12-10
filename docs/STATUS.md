@@ -118,7 +118,8 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 * Observatory: replay shows today's heat maps, not those at the replayed moment; forks start only from
   retained checkpoints (last 5 + milestones), not from any replay moment. The views are a schematic
   replica, not simworld's own rendering; only the eyes view shows real pixels. On a 2-vCPU Colab VM a
-  viewer with 4 views competes with the life for CPU (see docs/reports/phase3.md for numbers).
+  viewer with 4 views competes with the life for CPU. Measured on 2 cores after the fix (nice + render budget):
+  median within 5 %, but 2 of 5 runs with a viewer were 12–14 % slower (docs/reports/phase3.md).
 
 ## Phase 1 changes (summary; details in docs/reports/phase1.md)
 

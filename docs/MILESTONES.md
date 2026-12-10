@@ -200,3 +200,19 @@ Report: `docs/reports/phase2.md`. Decisions D-027 … D-032.
   faster in worker processes, but with learning on, workers gave ≤4 % because updates take ~90 % of a step.
   SIGTERM lost nothing; SIGKILL lost less than one checkpoint interval.
 - **Not shown:** T4 speed and the notebook on real Colab/Drive (no GPU or Drive here).
+
+## Upgrade Phase 3 — the observatory (done; not yet used on Colab)
+Report: `docs/reports/phase3.md`. Decisions D-033 … D-036.
+- A read-only window in its own process (port 8766). The life publishes ≤ 2 records per wall-second
+  into a queue it never waits on, and nothing comes back. A life with and without it is bit-identical (tested).
+- Views from a replica of the scene (simworld cannot render a second camera): god view with orbit and
+  free-fly, follow cam, top-down map, the agent's eyes beside the world model's predicted frame,
+  1/2/4-view grid. Eight toggleable overlays: drives, attention rays, prediction ghost, recall
+  marker, trail, heat maps, concept labels, caregiver proximity.
+- Timeline with replay (scrub, 0.5–64×, jump to events), bookmarks that survive a 2 GB rolling cap, and
+  forks from retained checkpoints. Event feed (firsts, concerns) with optional desktop/Discord
+  notifications (off by default), rule-based captions, a delayed spectator page with no controls.
+- **Speed:** publishing costs < 1 %. Rendering for a viewer cost 12 % on 2 cores until the observatory
+  was niced and given a CPU budget. After that the medians are within 5 %, but 2 of 5 viewer runs were
+  still 12–14 % slower.
+- **Not shown:** use on Colab and on a T4; real notification delivery.
