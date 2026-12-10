@@ -38,7 +38,7 @@ def _targets(scene: Scene, b: int, w: dict[str, Any]) -> list[tuple[str, float, 
 
 def rule_caption(scene: Scene, rec: dict[str, Any], b: int) -> str:
     w, body = rec["worlds"][b], rec["bodies"][b]
-    who = f"Body {b}" if rec.get("B", 1) > 1 else "The agent"
+    who = f"Body {b}" if rec.get("B", len(rec["worlds"])) > 1 else "The agent"
     if not w.get("alive", True):
         return f"{who} has died and is waiting to be reborn."
     dr = body["drives"]

@@ -3,6 +3,7 @@
 import json
 import math
 import queue
+import re
 import subprocess
 import sys
 import time
@@ -129,7 +130,9 @@ def test_narrator_rule_captions_and_plugin_gets_copies():
     rec = _rec(1, hunger=0.9)
     sc.ingest(rec)
     text = rule_caption(sc, rec, 0)
-    assert text.startswith("Body 0 is") and "hungry" in text
+    assert text.startswith("The agent is") and "hungry" in text  # one body: "the agent"
+    two = _rec(1, hunger=0.9, B=2)
+    assert rule_caption(sc, two, 1).startswith("Body 1 is")
     assert "asleep" in rule_caption(sc, _rec(2, asleep=True), 0)
     n = Narrator("rule")
     assert len(n.captions(sc, rec)) == 1 and n.captions(sc, rec) == []  # only on change
@@ -164,10 +167,10 @@ def test_brain_never_imports_the_observatory():
             "print(bad); sys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+    imports = re.compile(r"^\s*(from|import)\s+(observatory|dashboard\.adapter)\b", re.M)
     for f in Path("brain").glob("*.py"):
-        src = f.read_text()
         if f.name != "cli.py":  # the launcher starts the observatory process; nothing else may touch it
-            assert "observatory." not in src.replace("cfg.observatory", "").replace("self.cfg.observatory", ""), f
+            assert not imports.search(f.read_text()), f
 
 
 def _service(cfg, tmp_path, steps=60, **kw):
