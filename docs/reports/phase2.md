@@ -29,7 +29,12 @@ Date: 2026-12-10. Branch `claude/focused-heisenberg-3sx8k2`. Decisions D-027 …
 | End-to-end with the notebook's command line (tiny config, 4 bodies, process worlds, mirror, dashboard): SIGTERM at step 881, local runs moved away (simulated VM reset), same command again | "resuming the newest life", "restored … from the mirror", resumed at **step 881** (the SIGTERM checkpoint), blackout gap 5.0 s in the clock features. |
 
 Worst case on Colab: the checkpoint interval (5 min) plus a Drive copy that was in progress when the
-VM died (then the previous mirrored checkpoint is used). Measured below: a hard kill with a 15 s interval.
+VM died (then the previous mirrored checkpoint is used). Measured: a real `brain.cli` childhood process
+(tiny config, 2 bodies) with a 15 s interval, SIGKILLed after 52 s: the newest checkpoint (step 467) was
+4.8 s old, i.e. about 48 steps at the measured 9.9 steps/s were lost, within one interval.
+
+Test suite: **84 passed** (all tests including the slow 100k-step drive test; 12 new in
+`tests/test_phase2.py`), ruff and mypy clean, immutable core intact.
 
 ## Measured speed (this machine: 4 CPU cores, **no GPU**)
 
