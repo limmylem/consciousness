@@ -39,7 +39,7 @@ def test_drives_bounded_and_stress_capped(cfg):
 
 
 def _obs(B=1, **kw):
-    o = {"touch": np.zeros((B, 6), np.float32), "chem": np.zeros((B, 7), np.float32),
+    o = {"touch": np.zeros((B, 7), np.float32), "chem": np.zeros((B, 7), np.float32),
          "intero": _intero(B=B), "audio_dir": np.zeros((B, 3), np.float32),
          "proprio": np.zeros((B, 12), np.float32), "vision": np.zeros((B, 64, 64, 3), np.uint8)}
     o.update(kw)
@@ -51,7 +51,7 @@ def test_reflexes_fire(cfg):
     d = Drives(cfg.drives, 1).x
     chem = np.zeros((1, 7), np.float32)
     chem[0, 3] = 1.0  # sweet
-    touch = np.zeros((1, 6), np.float32)
+    touch = np.zeros((1, 7), np.float32)
     touch[0, 1] = 0.5  # palm
     _, act, _, _ = bs.propose(_obs(chem=chem, touch=touch), d, 0.25)
     assert act["mouth"][0] == 1.0 and act["grasp"][0] == 1.0

@@ -7,7 +7,7 @@
     "depth":      {"dtype": "float16", "shape": ["S", "S"],    "range": [0, 1],   "optional": true, "doc": "normalised depth (distance / 20 m), only if world.depth"},
     "audio_spec": {"dtype": "float32", "shape": [4, 16],      "range": [0, 1],   "doc": "4 frames x 16 spectral bins, log loudness"},
     "audio_dir":  {"dtype": "float32", "shape": [3],          "range": [-1, 1],  "doc": "sin, cos (egocentric azimuth of loudest source), loudness"},
-    "touch":      {"dtype": "float32", "shape": [6],          "range": [0, 1],   "doc": "contact force per zone", "labels": ["mouth", "hand_l", "hand_r", "front", "back", "feet"]},
+    "touch":      {"dtype": "float32", "shape": [7],          "range": [0, 1],   "doc": "contact force per zone, plus gentle (affective, slow stroking) touch on any zone", "labels": ["mouth", "hand_l", "hand_r", "front", "back", "feet", "gentle"]},
     "proprio":    {"dtype": "float32", "shape": [12],         "range": [-1, 1],  "doc": "body sense", "labels": ["head_pitch", "grip_l", "grip_r", "reach", "vel_fwd", "vel_lat", "yaw_rate", "acc_x", "acc_y", "acc_z", "holding_l", "holding_r"]},
     "chem":       {"dtype": "float32", "shape": [7],          "range": [-1, 1],  "doc": "smell and taste", "labels": ["smell", "smell_fwd", "smell_lat", "sweet", "bitter", "water", "bland"]},
     "intero":     {"dtype": "float32", "shape": [6],          "range": [0, 1],   "doc": "physiology", "labels": ["energy", "hydration", "body_temp", "damage", "sleep_pressure", "asleep"]},

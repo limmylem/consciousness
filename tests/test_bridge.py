@@ -38,7 +38,7 @@ def test_validate_rejects_bad_obs(cfg):
 
     obs = World(cfg.world, cfg.physiology).reset(0)
     validate_obs(obs, 64)
-    obs["touch"] = np.zeros(5, np.float32)
+    obs["touch"] = np.zeros(6, np.float32)
     with pytest.raises(ValueError):
         validate_obs(obs, 64)
 

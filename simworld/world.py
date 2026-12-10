@@ -99,7 +99,7 @@ class World:
         self.rain_t = 0.0
         self.sounds_now: list[audio.Sound] = []
         self._last_sounds: list[audio.Sound] = []
-        self._touch = np.array([0, 0, 0, 0, 0, 0.3], np.float32)
+        self._touch = np.array([0, 0, 0, 0, 0, 0.3, 0], np.float32)
         self.last_vocal_t = -1e9
         self.bush_timer = [0.0] * len(self.layout.bushes)
         self.caregiver = Caregiver(self.layout.caregiver_home.copy(), self.layout.caregiver_home.copy()) \
@@ -432,7 +432,8 @@ class World:
         self._touch = np.array([mouth_touch, palm[0], palm[1],
                                 max(front_touch, 0.8 if care_touch else 0.0),
                                 max(back_touch, 0.5 if care_touch else 0.0),
-                                0.3 if m != DEEP else 0.0], np.float32)
+                                0.3 if m != DEEP else 0.0,
+                                1.0 if care_touch else 0.0], np.float32)
         if self.asleep:
             self._touch[5] = 0.1
             self._touch[4] = max(self._touch[4], 0.3)

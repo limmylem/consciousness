@@ -70,7 +70,7 @@ guide; `docs/DECISIONS.md` records every simplification and trade-off.
 | `depth`        | 64×64 f16  | optional (schema flag) |
 | `audio_spec`   | 4×16 f32   | 4 frames × 16 mel-like bins, log-loudness |
 | `audio_dir`    | 3 f32      | sin, cos of loudest source azimuth, loudness |
-| `touch`        | 6 f32      | force per zone: mouth, hand_l, hand_r, front, back, feet |
+| `touch`        | 7 f32      | force per zone: mouth, hand_l, hand_r, front, back, feet; plus `gentle` (affective touch) |
 | `proprio`      | 12 f32     | head pitch, grip l/r, reach, fwd/lat velocity, yaw rate, accel×3, sin/cos heading drift |
 | `chem`         | 7 f32      | smell intensity, smell gradient (fwd, lat), taste: sweet, bitter, water, none |
 | `intero`       | 6 f32      | energy, hydration, body temp (norm), damage, sleep pressure, asleep flag |
