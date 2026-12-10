@@ -78,3 +78,46 @@ negative, death would end the costs and look attractive, so death gives a
 terminal reward equal to maximal deviation held forever:
 `−level·D_max·dt/(1−γ)`. This is the one place where death is valued, and it
 is a statement about the drives, not a task reward.
+
+## D-011 — Where the workspace sits
+The workspace sits between the sense tokens and the world model's posterior:
+`q(z | h, workspace(sense tokens, state token, memory token))`. Everything
+downstream (latent state, imagination, policy, value) therefore sees the world
+through the slot bottleneck, which is our reading of "broadcast back to every
+module". Imagination runs on the prior and does not need the workspace, so the
+actor-critic can train in imagination unchanged. With `workspace.enabled=false`
+the posterior reads a plain concatenation of the sense tokens (the ablation).
+
+## D-012 — Salience without explicit goals
+Salience = surprise-like change (vision frame difference), drive relevance
+(loudness × social need, touch + pain, taste + smell × hunger, homeostatic
+deviation) and the recalled memory's similarity. MIND has no explicit goal
+representation, so goal relevance is not implemented. Salience is computed
+from senses and drives only, so it is identical when acting and when learning
+from replay.
+
+## D-013 — Drives and time are held fixed inside imagination
+Imagined rollouts condition the actor and critic on the drives and time
+features of the state they start from. The world model predicts senses
+(including interoception) but not hormone dynamics. This keeps the reward
+learnable (predicted by the reward head from the latent) at the cost of
+imagined futures where hunger does not change the policy's context.
+
+## D-014 — Model sizes: default for a 12 GB GPU, `configs/cpu.yaml` for CPU
+The default brain (≈6.3 M parameters) takes ~1.5 s per update on a 4-core CPU
+and is meant for the target GPU. `configs/cpu.yaml` (≈1 M parameters) runs
+≈19 env steps/s including learning on 4 CPU cores and is what experiments in
+the development container use. Same architecture, different widths.
+
+## D-015 — Dreams and daydreams train the policy
+Idle thought (awake, nothing salient) and dreams (asleep) both start imagined
+rollouts from the retrieval index; dreams splice the deterministic state of one
+memory with the stochastic state of another. Both run an actor-critic update
+on those rollouts, so remembered situations are practised without the body.
+They are rate-limited by the governor and logged in the `daydreams` table.
+
+## D-016 — Benchmarks freeze weights and reflex inhibition
+Scenario benchmarks load the latest weights into a fresh one-body brain with
+learning off and beta frozen at the life's value. The retrieval index and
+concept prototypes still update during a scenario (they are part of how the
+brain perceives); this is noted rather than prevented.

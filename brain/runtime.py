@@ -76,6 +76,7 @@ class Life:
         self.last_ckpt = time.time()
         self.achieved_multiplier = 0.0
         self.caregiver_queue: deque[tuple[int, str, dict]] = deque()
+        self.learn = True  # False in evaluation: act and record, but no gradient updates
 
         resumed = checkpoint.latest(self.run_dir) if resume else None
         if resumed is not None:
@@ -228,7 +229,7 @@ class Life:
                                       terminal=terminal, drives=self.drives.x.copy(), tfeat=tfeat,
                                       world_t=nob["time"][:, 0].copy(), real_t=time.time(),
                                       reflex_weight=w, next_obs=nob))
-        train_metrics = self.agent.train(self.governor, asleep > 0.5)
+        train_metrics = self.agent.train(self.governor, asleep > 0.5) if self.learn else {}
 
         self.step += 1
         self.log.set_clock(self.step, float(nob["time"][0, 0]))
@@ -260,6 +261,8 @@ class Life:
                 L.scalar(f"agent/{k}", float(np.mean(v)))
             L.scalars(train_metrics)
             L.scalars(self.governor.stats())
+        for rec in getattr(self.agent, "pop_daydreams", list)():
+            self.log.insert("daydreams", rec)
         if self.step % cfg.run.snapshot_every == 0:
             self._snapshot(new_obs, nob, reward, w, info)
 

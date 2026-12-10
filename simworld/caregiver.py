@@ -69,6 +69,9 @@ class Caregiver:
             return self._human_step(dt, agent_pos)
 
         near = float(np.hypot(*(agent_pos - self.pos)))
+        if not agent_awake and self.mode in ("approach", "comfort", "teach_fetch", "teach_show"):
+            self._drop_held(objs)  # let a sleeping body sleep
+            self.mode, self.say_queue, self.target = "idle", [], None
         if agent_cried and self.mode in ("idle", "teach_fetch"):
             self._drop_held(objs)
             self.mode = "approach"

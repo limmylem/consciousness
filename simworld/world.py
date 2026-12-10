@@ -361,7 +361,7 @@ class World:
                 o.y_base = 0.7
             if cg.say_queue:
                 tok = cg.say_queue.pop(0)
-                self.sounds_now += audio.syllable_sound([tok], cg.pos.copy(), 3.0, "caregiver")
+                self.sounds_now += audio.syllable_sound([tok], cg.pos.copy(), 2.0, "caregiver")
                 self.events.append({"type": "caregiver_says", "token": tok})
             if cg.touching:
                 care_touch = True

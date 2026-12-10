@@ -12,9 +12,12 @@ mechanisms that are loosely modelled on infant development; see
 `docs/DESIGN.md` for exactly what each one computes.
 
 ## Status
-See `docs/MILESTONES.md`. Done so far: M0–M4 (tooling, bridge, world with all
-senses and mortality, drives and reflexes, continuous runtime with clocks and
-checkpoints). The learning brain starts at M5.
+See `docs/MILESTONES.md`. Built so far: M0–M11 — the world with all senses
+and mortality, drives and reflexes, the continuous runtime, the learning brain
+(world model, curiosity, actor-critic, memory, workspace, sleep), the dashboard
+and the benchmark suite. Still to come: the automatic curriculum, grounded
+language and the self-model (M12), and the sandboxed experiment loop (M13).
+Whether learning beats reflexes alone has **not been demonstrated yet**.
 
 ## Quick start
 ```bash
@@ -22,6 +25,9 @@ make setup      # venv + install
 make test       # fast tests (CPU only)
 python -m brain.cli life --steps 2000          # a life in real time
 python -m brain.cli childhood --steps 20000    # headless, accelerated, 4 bodies
+python -m brain.cli childhood --config configs/cpu.yaml   # small brain for CPU-only machines
+python -m evals.run --run <run-id>             # developmental benchmarks
+python -m evals.ablate --steps 20000           # ablation comparison
 python -m brain.cli kill --run latest          # kill switch
 make world-server   # serve the world over the websocket bridge
 ```

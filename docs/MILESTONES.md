@@ -65,3 +65,60 @@ walls; movement is now swept in sub-steps (also for thrown objects).
 - Kill switch: `python -m brain.cli kill --run <id>` (or `make kill`), which checkpoints then exits.
 - `python -m brain.cli life | childhood [--resume --run ID] | fork`.
 **Stubbed:** the agent is `NullAgent` (zero policy, reflexes act) until M5/M6.
+
+## M5 — encoders and world model (done)
+- `brain/nets.py`: conv vision encoder + MLP encoders, one token per sense; RSSM (GRU deterministic state,
+  Gaussian stochastic state); decoders for every sense, reward and continuation; KL balancing with free nats.
+- Surprise = KL(posterior ‖ prior) per step, normalised by a running mean, logged as `agent/surprise`;
+  per-modality reconstruction errors logged as `wm/err_*`.
+- **Measured:** on a fixed replay of 120 steps, 60 updates cut the world-model loss by more than 30% (test).
+  In a sleep test the held-out loss fell from 150.9 to 12.6 across one sleep (early training, so most of that
+  is ordinary learning, not a sleep-specific effect).
+
+## M6 — policy learning, curiosity, reflex inhibition (done, not yet shown to help)
+- Actor-critic in imagination (λ-returns, slow critic, return normalisation); tanh-Gaussian motor actions,
+  categorical vocalisation, Bernoulli sleep; dynamics backprop for continuous, REINFORCE for discrete.
+- Curiosity = disagreement of an ensemble of next-embedding predictors; learning progress = slow vs fast
+  EMA of the world-model loss.
+- Neuromodulation wired in: dopamine-like progress → world-model loss weight; arousal → exploration noise,
+  entropy bonus, attention gain; stress → lower curiosity weight; mood → discount factor.
+- Reflex inhibition: every `inhibition_eval_every` steps the world model imagines the learned action and the
+  reflex action; competence is the EMA of "learned ≥ reflex"; β = max(floor, 1 − competence).
+- Prioritised replay with death stored as a terminal transition.
+- **Measured:** about 6.3 M parameters at default sizes (~1.5 s per update on 4 CPU cores); `configs/cpu.yaml`
+  ≈1 M parameters at ≈19 env steps/s including learning.
+- **Not yet shown:** that learning beats reflexes alone. A first comparison was started before M7/M8 and
+  was stopped (CPU contention made it far too slow). See the experiment entry below when it lands.
+
+## M7 — episodic memory, retrieval, idle imagination (done)
+`brain/retrieval.py`: a latent index (similar / recent / same time of day queries) and online k-means concepts.
+The recalled episode enters the workspace as a token. Idle thought and dreams train the policy on imagined
+rollouts from recalled (or spliced) memories; logged in `daydreams` (D-015).
+
+## M8 — workspace and neuromodulation of learning (done)
+`brain/workspace.py`: slot attention over 9 tokens with salience bias and arousal-driven gain, feeding the
+posterior (D-011, D-012). `workspace.enabled=false` is the ablation. Attention maps reach the dashboard.
+
+## M9 — sleep and consolidation (done)
+Per sleep: held-out world-model loss before and after, extra replay updates, pruning of the least important
+memories, concept re-clustering and spliced-memory dreams; all in the `sleeps` table. `sleep.enabled=false`
+is the ablation (the body still sleeps; no offline learning).
+**World fix:** the caregiver's voice was loud enough to wake the body; it is now below the wake threshold and
+the caregiver leaves a sleeping body alone.
+
+## M10 — dashboard (done); caregiver and curriculum (partly)
+- `dashboard/`: camera next to the world model's reconstruction, drives, workspace attention heatmap with
+  salience, drive history, surprise, learning curves, reflex β, time controls, compute, kill switch,
+  caregiver controls (take over, go to, come, feed, comfort, speak), memory browser with thumbnails
+  (by intensity, recency, time window or drive), concept map, sleep log, deaths, benchmarks, events.
+  Binds to 127.0.0.1 only (refuses other hosts).
+- Caregiver NPC is from M1. **Not built yet:** the automatic curriculum (world levels exist; nothing
+  promotes them from benchmark results) and caregiver action demonstrations.
+
+## M11 — benchmark suite and ablation runner (done; results pending)
+- `evals/benchmarks.py`: reflex integration, foraging, object permanence (violation of expectation),
+  causal prediction (vs copy-last-frame), habituation + dishabituation, memory use, time awareness
+  (sleep-onset phase concentration), social following (pointing), stability; language grounding is a
+  placeholder until M12. Thresholds in `configs/benchmarks.yaml`; results go to the run's `benchmarks` table.
+- `evals/ablate.py`: full, no_sleep, no_curiosity, no_workspace, no_drives, no_priors, no_learning with the
+  same budget, writing a markdown comparison.

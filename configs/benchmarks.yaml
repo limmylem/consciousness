@@ -1,0 +1,13 @@
+# Developmental benchmark thresholds (immutable core: the experiment loop cannot edit this file).
+# pass_score applies to the mean score over seeds.
+seeds: [0, 1, 2]
+reflex_integration: {max_final_blend: 0.9}
+time_awareness: {min_concentration: 0.3}
+stability: {max_deaths_per_body_hour: 1.0}
+foraging: {steps: 480, pass_score: 0.5}          # success rate, 2 world-minutes from 4 m away
+object_permanence: {pass_score: 0.0}             # surprise(vanishes) - surprise(stays) > 0
+causal_prediction: {horizon: 8, pass_score: 0.0} # beats the copy-last-frame baseline
+habituation: {repeats: 8, pass_score: 0.0}       # negative slope over repeats, plus dishabituation
+memory_use: {steps: 480, delay: 40, pass_score: 1.0}  # second search at least 1 step faster
+social_following: {steps: 20, pass_score: 0.65}  # chance = 0.5
+language_grounding: {}

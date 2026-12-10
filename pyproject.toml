@@ -29,13 +29,13 @@ bridge = ["schema.json", "sounds.json"]
 dashboard = ["static/*"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py311"
 extend-exclude = ["runs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
-ignore = ["E741", "B905", "SIM108"]
+ignore = ["E741", "B905", "SIM108", "SIM115"]
 
 [tool.mypy]
 python_version = "3.11"

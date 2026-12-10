@@ -40,7 +40,9 @@ Simplifications and choices: `docs/DECISIONS.md`. Milestone log:
 - `make lint`     ruff + mypy
 - `make life`     life mode, real time, dashboard on http://127.0.0.1:8765
 - `make childhood` headless, accelerated, parallel worlds
-- `make bench`    developmental benchmark suite
+- `make bench RUN=<id>` developmental benchmark suite on a life
+- `make ablate`   train + benchmark every ablation for the same budget
+- `configs/cpu.yaml` small brain for CPU-only machines (D-014)
 - `make kill RUN=<id>` kill switch (checkpoint, then exit)
 - `make world-server` serve simworld over the bridge (for bridge tests)
 

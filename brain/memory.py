@@ -29,7 +29,8 @@ def encode_action(cont: np.ndarray, vocal: np.ndarray, sleep: np.ndarray) -> np.
 
 class Replay:
     def __init__(self, B: int, capacity: int, image_size: int, n_drives: int, n_tfeat: int,
-                 rng: np.random.Generator, alpha: float = 0.6, prioritised: bool = True):
+                 rng: np.random.Generator, alpha: float = 0.6, prioritised: bool = True,
+                 extra: dict[str, tuple[int, ...]] | None = None):
         self.B = B
         self.T = max(capacity // B, 64)
         self.rng = rng
@@ -50,6 +51,7 @@ class Replay:
             "real_t": np.zeros((B, T), np.float64),
             "surprise": np.zeros((B, T), np.float32),
             "priority": np.zeros((B, T), np.float32),
+            **{k: np.zeros((B, T, *shp), np.float32) for k, shp in (extra or {}).items()},
         }
         self.ptr = np.zeros(B, np.int64)
         self.size = np.zeros(B, np.int64)

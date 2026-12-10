@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MIND dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+.viz-root {
+  color-scheme: dark;
+  --surface-0: #111111; --surface-1: #191919; --surface-2: #222222;
+  --border: #333333; --grid: #2a2a2a;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --series-1: #338ced;
+  --seq-0: #1d2a3a; --seq-1: #338ced;
+  --status-critical: #eb6263; --status-good: #0aac23; --status-warning: #d28e05;
+}
+body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+       font: 13px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; }
+header { display: flex; gap: 16px; align-items: center; padding: 10px 16px;
+         border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0; }
+header .note { color: var(--text-secondary); font-size: 12px; }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; padding: 12px; }
+section { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+section h2 { font-size: 13px; margin: 0 0 8px; color: var(--text-primary); }
+.sub { color: var(--text-secondary); font-size: 12px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+button, input, select { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border);
+         border-radius: 6px; padding: 4px 8px; font: inherit; }
+button:hover { border-color: var(--series-1); }
+button.danger { border-color: var(--status-critical); color: var(--status-critical); }
+img.cam { image-rendering: pixelated; width: 256px; height: 256px; border-radius: 4px; background: #000; }
+.gauge { display: grid; grid-template-columns: 90px 1fr 42px; gap: 6px; align-items: center; margin: 2px 0; }
+.bar { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--series-1); border-radius: 4px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+canvas.spark { width: 100%; height: 46px; display: block; }
+canvas.chart { width: 100%; height: 120px; display: block; }
+.spark-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+td, th { text-align: left; padding: 2px 4px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+th { color: var(--text-secondary); font-weight: normal; }
+.heat td { width: 28px; height: 18px; border: 2px solid var(--surface-1); padding: 0; }
+.mems { display: grid; grid-template-columns: repeat(auto-fill, 64px); gap: 6px; }
+.mems img { width: 64px; height: 64px; image-rendering: pixelated; border-radius: 3px; }
+.mems div { font-size: 10px; color: var(--text-secondary); }
+.wide { grid-column: span 2; }
+#tooltip { position: fixed; pointer-events: none; background: var(--surface-2); border: 1px solid var(--border);
+           border-radius: 6px; padding: 4px 8px; font-size: 12px; display: none; z-index: 10; }
+.status-dead { color: var(--status-critical); }
+</style>
+</head>
+<body class="viz-root">
+<header>
+  <h1>MIND</h1>
+  <span class="note">A developmental learning agent with simulated drives. Every value here is an engineered signal; no claim of consciousness is made.</span>
+  <span id="clock" class="sub"></span>
+</header>
+<main>
+  <section>
+    <h2>Egocentric camera &amp; world-model prediction</h2>
+    <div class="row"><img id="cam" class="cam" alt="agent camera"><img id="pred" class="cam" alt="world model reconstruction"></div>
+    <div class="sub">Left: what the body sees. Right: the world model's reconstruction from its latent state.</div>
+  </section>
+  <section>
+    <h2>Drives and hormone-like signals</h2>
+    <div id="gauges"></div>
+  </section>
+  <section>
+    <h2>Workspace attention (slots × tokens)</h2>
+    <div id="heat"></div>
+    <div class="sub" id="wsinfo"></div>
+  </section>
+  <section>
+    <h2>Drive history</h2>
+    <div id="drive-sparks"></div>
+  </section>
+  <section>
+    <h2>Prediction error (surprise)</h2>
+    <div id="surprise-sparks"></div>
+  </section>
+  <section>
+    <h2>Learning curves</h2>
+    <div id="learn-sparks"></div>
+  </section>
+  <section>
+    <h2>Reflexes and inhibition</h2>
+    <div id="reflexes"></div>
+  </section>
+  <section>
+    <h2>Time</h2>
+    <div class="row">
+      <button data-ctl="pause">Pause</button><button data-ctl="resume">Resume</button>
+      <label>Speed ×<input id="speed" type="number" value="1" min="0" step="0.5" style="width:60px"></label>
+      <button id="setspeed">Set</button><button data-ctl="checkpoint">Checkpoint now</button>
+    </div>
+    <div id="timeinfo" class="sub"></div>
+  </section>
+  <section>
+    <h2>Compute</h2>
+    <div id="compute"></div>
+    <div class="row"><button class="danger" data-ctl="kill">Kill switch (checkpoint, then stop)</button></div>
+  </section>
+  <section>
+    <h2>Caregiver controls</h2>
+    <div class="row"><button data-cg="take_over">Take over</button><button data-cg="release">Hand back to NPC</button></div>
+    <div class="row"><button data-cg="come">Come to the agent</button><button data-cg="feed">Feed</button><button data-cg="comfort">Comfort</button></div>
+    <div class="row"><label>Go to x <input id="gx" type="number" value="10" style="width:52px"></label>
+      <label>z <input id="gz" type="number" value="10" style="width:52px"></label><button id="goto">Go</button></div>
+    <div class="row"><label>Say <input id="word" value="baba" style="width:80px"></label><button id="say">Speak</button>
+      <span class="sub">syllables: ba da ga ma na pa ta ka la wa mi bo</span></div>
+    <div id="cginfo" class="sub"></div>
+  </section>
+  <section class="wide">
+    <h2>Memory browser</h2>
+    <div class="row">
+      <select id="memorder"><option value="priority">most intense</option><option value="recent">most recent</option>
+        <option value="hunger">hungriest</option><option value="pain">most pain</option><option value="social_need">loneliest</option></select>
+      <label>world-t from <input id="memfrom" type="number" style="width:80px"></label>
+      <label>to <input id="memto" type="number" style="width:80px"></label>
+      <button id="memgo">Search</button>
+    </div>
+    <div id="mems" class="mems"></div>
+  </section>
+  <section>
+    <h2>Concept map</h2>
+    <canvas id="concepts" class="chart" style="height:180px"></canvas>
+    <div class="sub">Concept prototypes (clusters of latent states), projected to 2D; size = how often visited.</div>
+  </section>
+  <section>
+    <h2>Sleep log</h2>
+    <div id="sleeps"></div>
+  </section>
+  <section>
+    <h2>Lives and deaths</h2>
+    <div id="deaths"></div>
+  </section>
+  <section>
+    <h2>Developmental benchmarks</h2>
+    <div id="bench"></div>
+  </section>
+  <section class="wide">
+    <h2>Events</h2>
+    <div id="events"></div>
+  </section>
+</main>
+<div id="tooltip"></div>
+<script src="/app.js"></script>
+</body>
+</html>
