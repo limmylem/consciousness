@@ -177,8 +177,8 @@ and heard itself at full loudness. Its silence bias is now 6.0 (P(silence) ≈ 0
 threshold is a guess.
 
 ## D-023 — Vision quality labels use only the observation (Phase 1)
-Frame labels (sleep, eyes_closed, night, blank_error) come from the frame itself, the asleep flag and
-eyelids, never from world ground truth, so they are the same online and in replay. "night" means
+Frame labels (sleep, eyes_closed, night, dead, blank_error) come from the frame itself, the asleep
+flag, eyelids and the terminal flag, never from world ground truth, so they are the same online and in replay. "night" means
 dark but structured; "blank_error" means awake, eyes open and flat (pixel std < 1), whatever its
 brightness. Only blank_error frames are excluded from learning (vision loss masked, never the start
 of a replay window). Sleep and night frames are genuine input and are kept. The "awake daytime"

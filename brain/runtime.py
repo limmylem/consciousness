@@ -240,7 +240,7 @@ class Life:
             caregiver_touch=gentle, caregiver_voice=np.zeros(B, np.float32), asleep=asleep,
             self_vocal=(vocal > 0).astype(np.float32)), dt)
         if cfg.vision.enabled:
-            br, code, _ = vision_label(nob, cfg.vision.dark_threshold, cfg.vision.blank_std)
+            br, code, _ = vision_label(nob, cfg.vision.dark_threshold, cfg.vision.blank_std, terminal)
             light = np.array([o.get("debug", {}).get("light", np.nan) for o in new_obs], np.float32)
             self.vision.update(br, code, asleep, nob.get("eyes_closed"),
                                None if np.isnan(light).any() else light)

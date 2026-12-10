@@ -18,7 +18,9 @@ and mortality, drives and reflexes, the continuous runtime, the learning brain
 the benchmark suite and a benchmark-gated curriculum (M0–M11), grounded-word
 learning, an inner voice and a descriptive self-model (M12), and a sandboxed
 experiment loop with human approval and a checksummed immutable core (M13).
-Whether learning beats reflexes alone has **not been demonstrated yet**.
+Upgrade Phase 1 fixed the first Colab run's black vision (the body was asleep most of the time),
+pinned arousal, collapsed workspace slots and uniform reflex inhibition; see `docs/STATUS.md` and
+`docs/reports/`. Whether learning beats reflexes alone has **not been demonstrated yet**.
 
 ## Quick start
 ```bash

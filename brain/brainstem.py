@@ -205,6 +205,9 @@ class Brainstem:
             return
         if not isinstance(outcomes, dict):
             outcomes = {r: np.asarray(outcomes, np.float64) for r in INHIBITABLE}
+        elif not c.per_reflex:  # ablation: pool all evidence into one competence shared by every reflex
+            pooled = np.concatenate([np.asarray(v, np.float64).ravel() for v in outcomes.values()] or [np.zeros(0)])
+            outcomes = {r: pooled for r in INHIBITABLE}
         for r in INHIBITABLE:
             o = np.asarray(outcomes.get(r, []), np.float64)
             o = o[np.isfinite(o)]

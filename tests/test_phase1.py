@@ -59,6 +59,9 @@ def test_dark_frame_labels(cfg):
     assert lab(black, intero_awake)[1][0] == CODE["blank_error"]
     assert lab(np.full_like(black, 200), intero_awake)[2][0] == 0  # flat bright frame is a failure too
     assert lab(black, intero_awake, eyes_closed=np.ones(1))[1][0] == CODE["eyes_closed"]
+    _, code, ok = label({"vision": black[None], "intero": intero_awake}, v.dark_threshold, v.blank_std,
+                        dead=np.ones(1, bool))
+    assert code[0] == CODE["dead"] and ok[0] == 1
 
 
 def test_blank_frames_never_start_replay_windows():
@@ -158,27 +161,32 @@ def _long_life(steps: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         "run.runs_dir": tempfile.mkdtemp(), "run.mode": "childhood", "train.enabled": False,
         "curriculum.enabled": False, "run.metrics_every": 10**9, "run.snapshot_every": 10**9})
     life = Life(cfg, run_id="long")
-    X, intero, since_touch = [], [], []
+    X, intero, since_touch, reborn = [], [], [], []
     awake_since_touch = 0.0  # social need only rises while awake
+    deaths = 0
     for i in range(steps):
         life.tick()
         o = life.obs[0]
+        died, deaths = len(life.deaths) > deaths, len(life.deaths)
         awake_since_touch = 0.0 if o["touch"][6] > 0.5 else awake_since_touch + cfg.world.dt * (o["intero"][5] < 0.5)
         if i % 10 == 0:
             X.append(life.drives.x[0].copy())
             intero.append(o["intero"].copy())
             since_touch.append(awake_since_touch)
+            reborn.append(died)
     life.close()
-    return np.array(X), np.array(intero), np.array(since_touch)
+    return np.array(X), np.array(intero), np.array(since_touch), np.array(reborn)
 
 
-def _check_no_unjustified_pinning(X: np.ndarray, intero: np.ndarray, since_touch: np.ndarray) -> None:
+def _check_no_unjustified_pinning(X: np.ndarray, intero: np.ndarray, since_touch: np.ndarray,
+                                  reborn: np.ndarray) -> None:
     lo, hi = X < 0.02, X > 0.98
     # homeostatic drives are read straight from physiology: an extreme is justified when the body is there
     phys = {"hunger": 1 - intero[:, 0], "thirst": 1 - intero[:, 1], "fatigue": intero[:, 4],
             "temperature": np.abs(intero[:, 2] - 0.5) * 2, "pain": intero[:, 3]}
+    live = ~reborn  # on a death step the drives already belong to the newborn body
     for n, v in phys.items():
-        assert np.allclose(X[:, IDX[n]], np.clip(v, 0, 1), atol=1e-5), n
+        assert np.allclose(X[live, IDX[n]], np.clip(v[live], 0, 1), atol=1e-5), n
     # social need may sit at 0 only soon after contact, and at 1 only after long without it (awake time)
     sn = IDX["social_need"]
     assert (since_touch[lo[:, sn]] <= 60).all()
@@ -197,9 +205,9 @@ def _check_no_unjustified_pinning(X: np.ndarray, intero: np.ndarray, since_touch
 
 
 def test_drives_not_pinned_short():
-    X, intero, st = _long_life(4000)
+    X, intero, st, reborn = _long_life(4000)
     assert X.shape[1] == len(NAMES)
-    _check_no_unjustified_pinning(X, intero, st)
+    _check_no_unjustified_pinning(X, intero, st, reborn)
 
 
 @pytest.mark.slow
@@ -271,3 +279,17 @@ def test_untrained_brain_keeps_reflexes(cfg, tmp_path):
     assert sum(life.brainstem.evals_r.values()) > 0
     assert min(life.brainstem.beta.values()) > 0.8
     life.close()
+
+
+def test_ablation_switches(cfg):
+    """arousal_mode=level restores the old pinning under sustained sound; per_reflex=False pools competence."""
+    lvl = Drives(config_with(cfg, **{"drives.arousal_mode": "level"}).drives, 1)
+    new = Drives(cfg.drives, 1)
+    for _ in range(400):
+        for d in (lvl, new):
+            d.update(_intero(), _inp(loud=1.0), 0.25)
+    assert lvl["arousal"][0] > 0.9 and new["arousal"][0] < 0.5
+    pooled = Brainstem(config_with(cfg, **{"brainstem.per_reflex": False}).brainstem, 1, np.random.default_rng(0))
+    for _ in range(300):
+        pooled.update_competence({"mouth": np.ones(1), "grasp": np.array([np.nan])})
+    assert pooled.beta["mouth"] == pooled.beta["grasp"] < 0.5

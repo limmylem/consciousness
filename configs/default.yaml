@@ -72,6 +72,7 @@ brainstem:
   competence_agree_tol: 0.25
   competence_chance: 0.2
   competence_min_evals: 20
+  per_reflex: true
   babble_sigma: 0.6
   babble_theta: 0.15
   babble_vocal_p: 0.03
@@ -88,6 +89,7 @@ drives:
   reward_scale: 50.0
   level_weight: 0.5
   arousal_tau: 8.0
+  arousal_mode: phasic
   arousal_habituation_tau: 1.0
   arousal_recovery_tau: 30.0
   arousal_gain_sound: 1.0

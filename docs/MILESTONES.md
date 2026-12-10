@@ -170,3 +170,19 @@ the caregiver leaves a sleeping body alone.
   propose → run → (wrong phrase refused) → approve → regression rollback cycle on a tiny brain.
 - **Limitations:** one fork per arm, so small differences are noise. The proposer's rules are hand-written
   guesses. The loop has not yet been run on a long life.
+
+## Upgrade Phase 0 + 1 — orientation and first-run fixes (done)
+Report: `docs/reports/phase0.md`, `docs/reports/phase1.md`. State of every part: `docs/STATUS.md`.
+- **Black vision** was sleep, not rendering: an untrained policy fell asleep ~5 % of steps and the
+  sleep reflex held it; sleeping bodies see black (78 % of frames in a reproduction). The world now
+  refuses sleep below sleep pressure 0.35 (D-022). New `brain/vision_quality.py` labels dark frames
+  (sleep, eyes_closed, night, dead, blank_error), keeps blank_error frames out of learning and logs
+  brightness; dashboard panel added. Awake daytime frames above threshold: 100 %.
+- **Arousal** responds to change with habituation and an efference copy of the body's own voice
+  (D-024): mean 0.93 → 0.29–0.37. A 100k-step test checks that no drive is pinned without a reason.
+- **Workspace slots** no longer collapse (orthogonal queries + diversity loss, D-025): similarity
+  0.9996 → ~0.5, with unchanged world-model learning over four seeds.
+- **Reflex inhibition** is per reflex and needs evidence (D-026); untrained brains keep β = 1.
+- The old "world model learns on fixed data" test passed only because frames were black; it now
+  measures a fixed batch. A pre-existing failing test (attention shape 9 vs 10 tokens) was fixed.
+- **Not shown:** that learning beats reflexes; that diverse slots or per-reflex β help any benchmark.

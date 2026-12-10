@@ -123,8 +123,13 @@ class Drives:
                         + c.arousal_gain_surprise * d_surp, 0.0, 1.0)
         tonic = np.where(inp.asleep > 0, 0.05, 0.15 + c.arousal_tonic_deviation * np.clip(2.0 * Dn, 0, 1))
         ar = x[:, IDX["arousal"]]
-        ar = ar + (1.0 - ar) * drive  # saturating spike
-        ar = ar + (tonic - ar) * min(1.0, dt / c.arousal_tau)
+        if c.arousal_mode == "level":  # pre-Phase-1: follows the level of loudness, damage and surprise
+            target = np.clip(np.max(np.stack([inp.loudness ** 2, damage, 0.6 * inp.surprise]), 0), 0, 1)
+            ar = np.maximum(ar, target)
+            ar = ar + (np.where(inp.asleep > 0, 0.05, 0.2) - ar) * min(1.0, dt / c.arousal_tau)
+        else:
+            ar = ar + (1.0 - ar) * drive  # saturating spike
+            ar = ar + (tonic - ar) * min(1.0, dt / c.arousal_tau)
         x[:, IDX["arousal"]] = ar
 
         # stress: driven by deviation and pain, soft-capped, slow decay

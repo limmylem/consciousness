@@ -30,6 +30,12 @@ ABLATIONS: dict[str, dict[str, object]] = {
     "no_learning": {"train.enabled": False},
     "no_curriculum": {"curriculum.enabled": False},
     "no_language": {"language.enabled": False, "language.inner_voice": False},
+    # Phase 1 modules
+    "no_vision_gate": {"vision.enabled": False},
+    "level_arousal": {"drives.arousal_mode": "level"},
+    "no_slot_diversity": {"workspace.diversity_weight": 0.0, "workspace.ortho_init": False},
+    "pooled_reflex_competence": {"brainstem.per_reflex": False},
+    "no_reflex_inhibition": {"brainstem.inhibition": False},
 }
 
 

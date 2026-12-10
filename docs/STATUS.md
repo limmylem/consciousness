@@ -1,6 +1,6 @@
 # MIND — current status
 
-Last updated: 2026-12-10, Phase 1 of the upgrade (fixes from the first Colab run).
+Last updated: 2026-12-10, after Phase 1 of the upgrade (fixes from the first Colab run).
 Keep this file current; it is the map of what exists, what is stubbed and how the parts connect.
 
 MIND is a developmental learning agent with simulated drives. Nothing here claims that it is
@@ -88,15 +88,19 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 * The default brain (~6.3 M parameters) is slow on CPU (~1.5 s per update on 4 cores); use
   `configs/cpu.yaml` for local work.
 * The first Colab run's problems and their causes are in `docs/reports/phase1.md`.
+* A learned policy (run B, Phase 1) vocalised on 69 % of steps, which summons the caregiver. Watch it.
+* Reflex-only bodies rarely drink; no reflex leads to water.
 
 ## Phase 1 changes (summary; details in docs/reports/phase1.md)
 
 * Vision quality gate: brightness per frame, a reason label for dark frames (night, eyes_closed,
-  sleep, blank_error), blank frames excluded from world-model training and replay sampling, vision
+  sleep, dead, blank_error), blank frames excluded from world-model training and replay sampling, vision
   error on non-blank frames logged separately, brightness on the dashboard.
 * Sleep no longer starts from a random 5 % policy sample every step (the main cause of black frames).
 * Arousal is phasic: onsets of sound, pain and surprise spike it, sustained input habituates, and the
   agent's own voice is discounted (efference copy).
-* Workspace slots: a diversity loss on slot attention and the slot-similarity metric.
+* Workspace slots: orthogonal slot queries, a diversity loss on slot attention, and the slot-similarity metric.
+* Ablation switches for all of the above (`evals/ablate.py`: no_vision_gate, level_arousal,
+  no_slot_diversity, pooled_reflex_competence, no_reflex_inhibition).
 * Reflex inhibition is per reflex: each reflex has its own competence, measured only on the steps
   where it is active and on the action dimensions it controls.

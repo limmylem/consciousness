@@ -109,6 +109,7 @@ class BrainstemCfg(_M):
     competence_agree_tol: float = 0.25
     competence_chance: float = 0.2
     competence_min_evals: int = 20
+    per_reflex: bool = True  # false = one pooled competence for every reflex (pre-Phase-1 style, ablation)
     babble_sigma: float = 0.6
     babble_theta: float = 0.15
     babble_vocal_p: float = 0.03
@@ -129,6 +130,7 @@ class DrivesCfg(_M):
     level_weight: float = 0.5  # weight of the per-second deviation level term
     # hormone time constants (world seconds)
     arousal_tau: float = 8.0  # decay time constant of phasic arousal (world s)
+    arousal_mode: Literal["phasic", "level"] = "phasic"  # "level" = the pre-Phase-1 dynamics (ablation)
     # Phase 1 rework: arousal responds to change, not level. Each input is compared with a slowly
     # adapting baseline (habituation); only the excess drives arousal. The agent's own voice is
     # discounted (efference copy), and a small tonic part follows homeostatic deviation.

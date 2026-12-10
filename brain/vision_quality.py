@@ -8,6 +8,7 @@ For every frame (batched over bodies):
   dark        brightness < vision.dark_threshold
   reason      why a frame is dark (or flat):
                 sleep        the body is asleep (the world sends a black frame: eyes shut)
+                dead         the body died on this step (a dead body senses nothing)
                 eyes_closed  eyelids are closed while awake (bodies with eyelids, obs["eyes_closed"])
                 night        dark but structured (the scene has contrast); low light
                 blank_error  awake, eyes open, and the frame is flat (pixel std below
@@ -16,7 +17,7 @@ For every frame (batched over bodies):
   ok          1 unless blank_error. Only ok frames train the world model's vision decoder and
               only ok frames can start a replay window.
 
-The labels use only the observation (vision, the asleep flag in interoception, eyelids), so they
+The labels use only the observation (vision, the asleep flag in interoception, eyelids, the terminal flag), so they
 are identical online and in replay. The optional `light` argument (world ground truth from
 `debug`) is used only for the "awake daytime" acceptance statistic, never for labels or learning.
 """
@@ -27,7 +28,7 @@ from typing import Any
 
 import numpy as np
 
-REASONS = ("ok", "sleep", "eyes_closed", "night", "blank_error")
+REASONS = ("ok", "sleep", "eyes_closed", "night", "blank_error", "dead")
 CODE = {r: i for i, r in enumerate(REASONS)}
 
 
@@ -36,9 +37,9 @@ def brightness(vision: np.ndarray) -> np.ndarray:
     return vision.reshape(vision.shape[0], -1).mean(1).astype(np.float32)
 
 
-def label(obs: dict[str, np.ndarray], dark_threshold: float, blank_std: float
-          ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Returns (brightness (B,), reason code (B,) int, ok (B,) float32)."""
+def label(obs: dict[str, np.ndarray], dark_threshold: float, blank_std: float,
+          dead: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Returns (brightness (B,), reason code (B,) int, ok (B,) float32). `dead`: the terminal flag."""
     v = obs["vision"]
     B = v.shape[0]
     flat = v.reshape(B, -1).astype(np.float32)
@@ -53,6 +54,8 @@ def label(obs: dict[str, np.ndarray], dark_threshold: float, blank_std: float
     code[closed & ~asleep] = CODE["eyes_closed"]
     code[asleep] = CODE["sleep"]
     code[blank] = CODE["blank_error"]
+    if dead is not None:
+        code[np.asarray(dead, bool)] = CODE["dead"]
     ok = (code != CODE["blank_error"]).astype(np.float32)
     return br.astype(np.float32), code, ok
 
