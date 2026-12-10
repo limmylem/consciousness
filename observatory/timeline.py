@@ -130,11 +130,14 @@ class Timeline:
     def enforce_cap(self, cap_bytes: float, batch: int = 200) -> int:
         """Delete the oldest frames outside bookmarks until under the cap. Returns frames removed."""
         removed = 0
-        while self.size_bytes() > cap_bytes:
+        while (size := self.size_bytes()) > cap_bytes:
             with self.lock:
+                n = self.db.execute("SELECT COUNT(*) FROM frames").fetchone()[0]
+                # about as many frames as the excess holds (frames + thumbs dominate), at most `batch`
+                k = int(min(batch, max(1, (size - cap_bytes) / max(size / max(n, 1), 1.0) + 1)))
                 rows = self.db.execute(
                     "SELECT idx FROM frames f WHERE NOT EXISTS (SELECT 1 FROM bookmarks b WHERE f.idx BETWEEN "
-                    "b.idx_from AND b.idx_to) ORDER BY idx LIMIT ?", (batch,)).fetchall()
+                    "b.idx_from AND b.idx_to) ORDER BY idx LIMIT ?", (k,)).fetchall()
                 if not rows:
                     break
                 ids = [r[0] for r in rows]
@@ -143,8 +146,11 @@ class Timeline:
                 self.db.execute(f"DELETE FROM frames WHERE idx IN ({q})", ids)
                 self.db.execute(f"DELETE FROM thumbs WHERE idx IN ({q})", ids)
                 self.db.execute("COMMIT")
-                self.db.execute("PRAGMA incremental_vacuum")
+                self.db.execute("PRAGMA incremental_vacuum").fetchall()  # runs only while stepped
             removed += len(ids)
+        if removed:
+            with self.lock:  # in WAL mode the file shrinks only when the log is checkpointed
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
         self.deleted_frames += removed
         return removed
 

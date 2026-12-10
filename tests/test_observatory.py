@@ -110,10 +110,11 @@ def test_timeline_cap_keeps_bookmarks_and_reopens(tmp_path):
     tl.add_event(25, {"kind": "first", "type": "x", "text": "x", "step": 25})
     big = tl.size_bytes()
     removed = tl.enforce_cap(big / 3)
-    assert removed > 100 and tl.size_bytes() <= big / 3
+    assert removed > 100 and big / 4 < tl.size_bytes() <= big / 3  # under the cap, without overshooting
+    assert (tmp_path / "t.sqlite").stat().st_size < big / 2  # the file shrinks too
     lo, hi, n = tl.bounds()
     assert hi == 199 and all(tl.record(i) is not None for i in range(20, 30))  # bookmarked frames survive
-    assert tl.record(30) is None and tl.record(0) is None and lo == 20
+    assert tl.record(0) is None and lo == 20 and 40 < n < 100
     assert tl.layout_at(199, 0) == {"size": 40.0, "walls": []}  # layouts and positions outlive frames
     assert len(tl.trail(199, 0, 1000)) == 200
     assert tl.events(10)[0]["idx"] == 25
