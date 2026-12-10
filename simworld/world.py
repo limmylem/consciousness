@@ -34,6 +34,26 @@ def _wall_push(p: np.ndarray, r: float, walls: list) -> tuple[np.ndarray, bool]:
     return p, hit
 
 
+def _move(p: np.ndarray, v: np.ndarray, dt: float, r: float, walls: list
+          ) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Swept move in sub-steps no longer than r/2, so nothing tunnels through a wall.
+
+    Returns new position, velocity with the into-wall component removed, and whether a wall was hit.
+    """
+    n = max(1, int(np.ceil(float(np.hypot(*v)) * dt / (0.5 * r))))
+    hit_any = False
+    for _ in range(n):
+        q = p + v * dt / n
+        q2, hit = _wall_push(q, r, walls)
+        if hit:
+            hit_any = True
+            push = q2 - q
+            nrm = push / max(float(np.hypot(*push)), 1e-9)
+            v = v - min(0.0, float(np.dot(v, nrm))) * nrm
+        p = q2
+    return p, v, hit_any
+
+
 class World:
     """One world instance with one body. `reset(seed)` then `step(action)` forever."""
 
@@ -70,6 +90,11 @@ class World:
         self.energy, self.hydration, self.body_temp = 0.75, 0.8, 0.5
         self.damage, self.sleep_pressure = 0.0, 0.2
         self.taste = np.zeros(4, np.float32)
+        self.alive = True
+        self.lives = 1
+        self.terminal = False
+        self._dying_t = 0.0
+        self._starve_t = 0.0
         self.rain = False
         self.rain_t = 0.0
         self.sounds_now: list[audio.Sound] = []
@@ -162,6 +187,11 @@ class World:
         self.events = []
         self._last_sounds = self.sounds_now
         self.sounds_now = []
+        self.terminal = False
+        if not self.alive:  # a dead body does nothing until `respawn`
+            self.t += dt
+            self.step_i += 1
+            return self._observe()
         fwd, turn, look, gl, gr, reach, bite = (float(x) for x in a.cont)
         damage_in = 0.0
 
@@ -192,8 +222,7 @@ class World:
             speed *= 0.5
         target_v = self.forward() * speed
         self.vel = self.vel + (target_v - self.vel) * min(1.0, 6.0 * dt)
-        newp = self.pos + self.vel * dt
-        newp, hit_wall = _wall_push(newp, BODY_R, self.layout.walls)
+        newp, self.vel, hit_wall = _move(self.pos, self.vel, dt, BODY_R, self.layout.walls)
         front_touch = back_touch = 0.0
         if hit_wall:
             if fwd >= 0:
@@ -295,10 +324,10 @@ class World:
             if sp < 1e-3:
                 o.vel[:] = 0
                 continue
-            o.pos = o.pos + o.vel * dt
-            p2, hit = _wall_push(o.pos, o.radius, self.layout.walls)
-            if hit:
-                o.vel = -0.5 * o.vel
+            v_in = o.vel.copy()
+            p2, v_out, hit = _move(o.pos, o.vel, dt, max(o.radius, 0.05), self.layout.walls)
+            if hit:  # bounce: reflect the removed component at half strength
+                o.vel = v_out - 0.5 * (v_in - v_out)
                 if sp > 1.5:
                     self.sounds_now.append(audio.Sound(o.pos.copy(), 2.5, audio.NOISE_SIGS["thump"],
                                                        "thump"))
@@ -381,6 +410,9 @@ class World:
             damage_in += 0.02 * dt
         if self.energy <= 0 or self.hydration <= 0:
             damage_in += 0.01 * dt
+            self._starve_t += dt
+        else:
+            self._starve_t = 0.0
         self.damage += damage_in - self.phys.damage_heal * dt * self.damage
         self.energy, self.hydration = float(np.clip(self.energy, 0, 1)), float(np.clip(self.hydration, 0, 1))
         self.body_temp = float(np.clip(self.body_temp, 0, 1))
@@ -405,9 +437,47 @@ class World:
         if self.asleep:
             self._touch[5] = 0.1
             self._touch[4] = max(self._touch[4], 0.3)
+        self._check_death(dt)
         self.t += dt
         self.step_i += 1
         return self._observe()
+
+    def _check_death(self, dt: float) -> None:
+        if not self.phys.mortal:
+            return
+        self._dying_t = self._dying_t + dt if self.damage >= self.phys.death_damage else 0.0
+        cause = None
+        if self._dying_t >= self.phys.death_hold_s:
+            cause = "injury"
+        elif self._starve_t >= self.phys.starve_s:
+            cause = "starvation" if self.energy <= 0 else "dehydration"
+        if cause is None:
+            return
+        self.alive = False
+        self.terminal = True
+        self.asleep = False
+        for i, hid in enumerate(self.held):
+            if hid is not None:
+                self.objs[hid].held_by = None
+                self.objs[hid].y_base = 0.0
+                self.held[i] = None
+        self.vel = np.zeros(2)
+        self.events.append({"type": "died", "cause": cause, "life": self.lives,
+                            "world_t": self.t, "pos": self.pos.tolist()})
+
+    def respawn(self) -> None:
+        """A new body is born at the start position. The world (time, objects) carries on."""
+        self.alive = True
+        self.lives += 1
+        self.pos = self.layout.agent_start.astype(float).copy()
+        self.heading = self.layout.agent_heading
+        self.pitch, self.reach = 0.0, 0.0
+        self.vel, self.prev_vel, self.grip = np.zeros(2), np.zeros(2), np.zeros(2)
+        self.energy, self.hydration, self.body_temp = 0.75, 0.8, 0.5
+        self.damage, self.sleep_pressure = 0.0, 0.2
+        self._dying_t = self._starve_t = 0.0
+        self.taste[:] = 0
+        self.events.append({"type": "born", "life": self.lives})
 
     def _consume(self, o: Obj) -> None:
         if o.held_by in ("hand_l", "hand_r"):
@@ -435,7 +505,7 @@ class World:
 
     def _observe(self) -> dict[str, Any]:
         extra = self.caregiver.body_parts() if self.caregiver is not None else []
-        if self.asleep:
+        if self.asleep or not self.alive:
             vision = np.zeros((self.cfg.image_size, self.cfg.image_size, 3), np.uint8)
             depth = np.ones((self.cfg.image_size, self.cfg.image_size), np.float16)
         else:
@@ -470,6 +540,7 @@ class World:
             "intero": intero,
             "time": np.array([self.t, skin_light], np.float32),
             "events": list(self.events),
+            "terminal": self.terminal,
             "debug": self.debug_state(),
         }
         if self.cfg.depth:
@@ -483,6 +554,7 @@ class World:
             "pos": self.pos.tolist(), "heading": self.heading, "t": self.t,
             "day_phase": self.day_phase(), "light": self.light(), "rain": self.rain,
             "asleep": self.asleep, "material": self.material(self.pos),
+            "alive": self.alive, "lives": self.lives,
             "indoors": self.indoors(self.pos),
             "caregiver": None if cg is None else {"pos": cg.pos.tolist(), "mode": cg.mode,
                                                   "human": cg.human},
@@ -490,8 +562,9 @@ class World:
         }
 
     # ------------------------------------------------------------------ commands
-    def command(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def command(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
         """Out-of-band control: caregiver takeover, curriculum level, eval setups."""
+        args = args or {}
         if name == "state":
             return self.debug_state() | {"objects": [
                 {"oid": o.oid, "kind": o.kind, "pos": o.pos.tolist(), "hidden": o.hidden,
@@ -531,6 +604,13 @@ class World:
                 if k in ("energy", "hydration", "body_temp", "damage", "sleep_pressure"):
                     setattr(self, k, float(v))
             return {}
+        if name == "respawn":
+            self.respawn()
+            return {"life": self.lives}
+        if name == "kill":  # for tests and evaluation scripts only
+            self.damage, self._dying_t = 1.0, self.phys.death_hold_s
+            self._check_death(0.0)
+            return {"alive": self.alive}
         if name == "set_time":
             self.t = float(args["t"])
             return {}

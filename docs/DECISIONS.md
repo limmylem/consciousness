@@ -30,10 +30,24 @@ distance fog, which is what the learning problems need (object permanence,
 navigation, gaze following). There are no roofs, no shadows and no
 non-cylinder shapes.
 
-## D-005 — The agent cannot die
-Starvation, dehydration, heat and cold cause damage (pain) but never end the
-life. A life is continuous by design; severe neglect shows up as high pain and
-stress, which the stability benchmark checks.
+## D-005 — The agent can die (revised 2026-12-10 at the user's request)
+The body dies when damage stays at or above `physiology.death_damage` for
+`death_hold_s` (burns, thorns, cold, poison), or when energy or hydration has
+been at zero for `starve_s`. The world emits a `died` event with the cause and
+`terminal: true`; a dead body senses nothing and ignores actions until the
+brain sends `respawn`. What follows is `run.on_death`:
+* `rebirth` (default): a new body is born at the bed; the brain, its weights
+  and memories carry on. Death is a terminal transition in replay (no value is
+  bootstrapped across it), so the learned critic sees it as the end of all
+  future reward. The body is new; the experience is kept.
+* `new_life`: a new body and a fresh random brain under a new run id; the old
+  life's checkpoint and log are kept.
+* `stop`: the process checkpoints and exits.
+Deaths, causes and lifespans are logged and shown on the dashboard, and the
+stability benchmark counts them. `physiology.mortal=false` restores the old
+behaviour. *Why rebirth by default:* the brief wants a continuous life that
+keeps learning; a fresh brain after every early death would never get past
+infancy.
 
 ## D-006 — Short world days
 Default day length is 1200 world-seconds so circadian learning fits a compute

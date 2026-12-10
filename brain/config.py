@@ -15,6 +15,9 @@ class _M(BaseModel):
 
 class RunCfg(_M):
     seed: int = 0
+    # What happens after the body dies: 'rebirth' = a new body, same brain, memories kept;
+    # 'new_life' = a new body and a fresh random brain (new run id); 'stop' = end the process.
+    on_death: Literal["rebirth", "new_life", "stop"] = "rebirth"
     runs_dir: str = "runs"
     run_id: str | None = None  # None -> timestamp-based id
     mode: Literal["life", "childhood"] = "life"
@@ -60,6 +63,11 @@ class PhysiologyCfg(_M):
     temp_rate: float = 1.0 / 200.0
     damage_heal: float = 1.0 / 60.0
     min_sleep_s: float = 30.0
+    # Mortality (see DECISIONS D-005)
+    mortal: bool = True
+    death_damage: float = 0.98  # damage at or above this ...
+    death_hold_s: float = 5.0  # ... for this long kills the body
+    starve_s: float = 240.0  # energy or hydration at zero this long kills the body
 
 
 class ReflexToggles(_M):

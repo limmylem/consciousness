@@ -1,5 +1,5 @@
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "name": "mind-bridge",
   "notes": "Single source of truth for the world <-> brain protocol. Loaded by bridge/schema.py. Shapes use 'S' for the configured image size.",
   "observation": {
@@ -15,6 +15,7 @@
   },
   "observation_extra": {
     "events": "list of {type: str, ...}; for logging and dashboards only, never fed to the brain",
+    "terminal": "bool, true on the step the body died (event 'died' carries the cause). A dead body ignores actions and senses nothing until the 'respawn' command.",
     "debug": "optional dict of world ground truth for evaluation only (positions etc.), never fed to the brain"
   },
   "action": {
@@ -34,5 +35,5 @@
     "error":   {"from": "world", "fields": ["message"]},
     "bye":     {"from": "brain", "fields": []}
   },
-  "commands": ["caregiver", "set_level", "spawn", "teleport", "hide_object", "state"]
+  "commands": ["caregiver", "set_level", "spawn", "teleport", "hide_object", "move_object", "set_physiology", "set_time", "state", "respawn", "kill"]
 }
