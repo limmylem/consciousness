@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--config", default="configs/default.yaml")
         p.add_argument("--set", action="append", default=[], help="override, e.g. run.seed=3")
+        p.add_argument("--no-adopted", action="store_true",
+                       help="ignore human-approved experiment changes in configs/adopted.yaml")
         p.add_argument("--steps", type=int, default=None)
         p.add_argument("--run", default=None, help="run id (with --resume: the life to continue)")
         p.add_argument("--resume", action="store_true")
@@ -67,7 +69,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.run == "latest":
             dirs = sorted((p for p in runs.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
             target = dirs[-1]
-        (target / "KILL").write_text(str(time.time()))
+        from .killswitch import request
+
+        request(target)
         print(f"kill switch set for {target.name}")
         return 0
     if a.cmd == "fork":
@@ -77,7 +81,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"forked {a.run} -> {a.to} ({d.name}); continue with: life --run {a.to} --resume")
         return 0
 
-    cfg = load_config(a.config, a.set)
+    from .approval import adopted_overrides
+
+    adopted = [] if a.no_adopted else adopted_overrides()
+    cfg = load_config(a.config, [*adopted, *a.set])
+    if adopted:
+        print(f"applying human-approved overrides from configs/adopted.yaml: {adopted}")
     if a.cmd == "random":
         run_dir = Path(cfg.run.runs_dir) / (a.run or time.strftime("random-%Y%m%d-%H%M%S"))
         from .random_life import run_random

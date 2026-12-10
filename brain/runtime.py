@@ -14,9 +14,9 @@ from typing import Any
 
 import numpy as np
 
-from bridge.schema import OBS_KEYS, Action
+from bridge.schema import OBS_KEYS, Action, load_schema
 
-from . import checkpoint
+from . import checkpoint, killswitch
 from .agent import Agent, NullAgent, Transition
 from .brainstem import Brainstem
 from .clocks import Clocks
@@ -27,6 +27,9 @@ from .env import Env, InProcessEnv, make_env
 from .governor import Governor
 from .logdb import LifeLog
 from .seeding import seed_everything
+from .selfmodel import TRAITS, SelfModel
+
+SYLLABLES: list[str] = load_schema()["syllables"]
 
 INTERO = ("energy", "hydration", "body_temp", "damage", "sleep_pressure", "asleep")
 
@@ -79,6 +82,7 @@ class Life:
         self.caregiver_queue: deque[tuple[int, str, dict]] = deque()
         self.learn = True  # False in evaluation: act and record, but no gradient updates
         self.curriculum = Curriculum(cfg.curriculum)
+        self.selfmodel = SelfModel(cfg.selfmodel, self.B)
 
         resumed = checkpoint.latest(self.run_dir) if resume else None
         if resumed is not None:
@@ -104,7 +108,7 @@ class Life:
                 "brainstem": self.brainstem.state_dict(), "clocks": self.clocks.state_dict(),
                 "rng": self.rng.bit_generator.state, "deaths": self.deaths,
                 "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.cfg.run.time_multiplier,
-                "curriculum": self.curriculum.state_dict()}
+                "curriculum": self.curriculum.state_dict(), "selfmodel": self.selfmodel.state_dict()}
 
     def save_checkpoint(self) -> Path:
         inproc = all(isinstance(e, InProcessEnv) for e in self.envs)
@@ -126,6 +130,8 @@ class Life:
         self.birth_world_t = np.asarray(st["birth_world_t"], np.float64)
         if "curriculum" in st:
             self.curriculum.load_state_dict(st["curriculum"])
+        if "selfmodel" in st:
+            self.selfmodel.load_state_dict(st["selfmodel"])
         self.agent.load(d)
         worlds = checkpoint.load_worlds(d)
         if worlds is not None and all(isinstance(e, InProcessEnv) for e in self.envs):
@@ -154,7 +160,7 @@ class Life:
         reason = "max_steps"
         try:
             while max_steps is None or self.step - start_step < max_steps:
-                if self.kill_event.is_set() or (self.step % 10 == 0 and (self.run_dir / "KILL").exists()):
+                if self.kill_event.is_set() or (self.step % 10 == 0 and killswitch.requested(self.run_dir)):
                     reason = "killed"
                     break
                 if self.governor.out_of_time():
@@ -178,7 +184,7 @@ class Life:
                                   f"multiplier={self.achieved_multiplier:.2f}")
             self.save_checkpoint()
             if reason == "killed":
-                (self.run_dir / "KILL").unlink(missing_ok=True)
+                killswitch.clear(self.run_dir)
             self.log.flush()
         return reason
 
@@ -237,6 +243,9 @@ class Life:
                                       world_t=nob["time"][:, 0].copy(), real_t=time.time(),
                                       reflex_weight=w, next_obs=nob))
         train_metrics = self.agent.train(self.governor, asleep > 0.5) if self.learn else {}
+        social = (gentle > 0) | (nob["audio_dir"][:, 2] > cfg.language.loud_threshold)
+        self.selfmodel.tick(self.step, nob["time"][:, 0], a, vocal, self.drives.x, asleep, social, surprise,
+                            [o.get("events", []) for o in new_obs], info)
 
         self.step += 1
         self.log.set_clock(self.step, float(nob["time"][0, 0]))
@@ -269,8 +278,20 @@ class Life:
             L.scalars(train_metrics)
             L.scalars(self.governor.stats())
             L.scalar("curriculum/stage", float(self.curriculum.stage))
+            if cfg.selfmodel.enabled:
+                for k, v in self.selfmodel.traits().items():
+                    if v is not None and k in TRAITS:
+                        L.scalar(f"self/temperament/{k}", v)
+                L.scalar("self/body_err", float(np.mean(self.selfmodel.body_err)))
+                L.scalar("self/intero_err", float(np.mean(self.selfmodel.intero_err)))
         for rec in getattr(self.agent, "pop_daydreams", list)():
             self.log.insert("daydreams", rec)
+        inner: list[dict[str, Any]] = getattr(self.agent, "pop_inner_voice", list)()
+        if inner:
+            now = time.time()
+            self.log.insert_many("inner_voice", [dict(r, real_t=now, syllable=SYLLABLES[r["token"] - 1])
+                                                 for r in inner])
+        self.log.insert_many("episodes", self.selfmodel.pop_episodes())
         if self.step % cfg.run.snapshot_every == 0:
             self._snapshot(new_obs, nob, reward, w, info)
         if (cfg.curriculum.enabled and self.learn and self.step > 0

@@ -21,15 +21,20 @@ Simplifications and choices: `docs/DECISIONS.md`. Milestone log:
   working and CI green. (Godot was dropped at the user's request, see D-001.)
 - Be honest about results: if a component does not improve its benchmark,
   write that in the milestone summary.
-- Immutable core (evaluators, governor, kill switch, approval): see
-  `brain/immutable.py`; checksums in `configs/immutable.sha256`.
+- Immutable core (evaluators, governor, kill switch, approval, loop policy):
+  see `brain/immutable.py`; checksums in `configs/immutable.sha256`. Do not
+  edit those files as part of an experiment. If a human asks for a change to
+  one, make it, then run `make immutable` and say so in the commit.
+- The brain must never import `dashboard/adapter.py` (display only).
 
 ## Layout
 - `bridge/`    schema.json (shared), codec, websocket server/client
 - `simworld/`  the 3D world in Python (same schema), also served over ws
 - `brain/`     config, drives, brainstem, encoders, world model, workspace,
-               policy, memory, sleep, runtime, governor, checkpoints, logging
-- `dashboard/` FastAPI server + static front end (plain JS)
+               policy, memory, sleep, runtime, governor, checkpoints, logging,
+               curriculum, self-model, kill switch, approval, immutable core
+- `dashboard/` FastAPI server + static front end (plain JS); display-only adapter
+- `lab/`       experiment loop (proposer, sandbox runner); `lab/policy.py` is core
 - `evals/`     developmental benchmarks + ablation runner
 - `configs/`   default.yaml (typed by `brain/config.py`), benchmarks.yaml
 - `tests/`     pytest
@@ -45,6 +50,10 @@ Simplifications and choices: `docs/DECISIONS.md`. Milestone log:
 - `configs/cpu.yaml` small brain for CPU-only machines (D-014)
 - `make kill RUN=<id>` kill switch (checkpoint, then exit)
 - `make world-server` serve simworld over the bridge (for bridge tests)
+- `make verify-core` check the immutable core; `make immutable` (humans only)
+  re-records its checksums after a deliberate change
+- `make propose RUN=runs/<life>`, `make experiment ID=<id>`, `make approve ID=<id>`
+  experiment loop; adoption needs a person typing the confirmation
 
 ## Conventions
 - Python 3.11+, type hints, `ruff` clean. Small modules, one concept each.

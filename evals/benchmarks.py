@@ -302,8 +302,117 @@ def social_following(h: Harness, seed: int, thr: dict) -> Result:
     return {"score": correct / trials, "trials": trials}
 
 
+WORDS = ("ball", "block", "cup", "box")  # object kinds the caregiver names (baba, bodo, kapa, boka)
+
+
+def _spawn_kind(w: Any, kind: str, pos: list[float]) -> int:
+    from simworld.layout import OBJECT_KINDS
+
+    r, hgt, pal, _movable, _graspable, name = OBJECT_KINDS[kind]
+    return int(w.command("spawn", {"kind": kind, "pos": pos, "radius": r, "height": hgt, "color": pal[0],
+                                   "name": name})["oid"])
+
+
+def _quiet_scene(life: Life) -> Any:
+    """Agent at (20, 20) facing +x, caregiver under script control, every toy hidden."""
+    w = _world(life)
+    w.command("caregiver", {"action": "take_over"})
+    w.command("teleport", {"pos": [20.0, 20.0], "heading": 0.0, "pitch": -0.2})
+    for o in w.objs:
+        if o.name and not o.edible:
+            o.hidden = True
+    w.caregiver.pos = np.array([20.0, 23.5])  # off to the side, out of the forward view
+    return w
+
+
+def _say(life: Life, w: Any, word: str, cg_pos: list[float]) -> list[dict[str, np.ndarray]]:
+    from simworld.caregiver import word_tokens
+
+    w.caregiver.pos = np.array(cg_pos)
+    toks = word_tokens(word)
+    w.command("caregiver", {"action": "say", "tokens": toks + toks})
+    frames = []
+    for _ in range(2 * len(toks) + 2):
+        passive_step(life)
+        frames.append(life.obs[0])
+    return frames
+
+
 def language_grounding(h: Harness, seed: int, thr: dict) -> Result:
-    return {"score": None, "passed": None, "note": "requires M12 (grounded language), not built yet"}
+    """Word comprehension (probe), looking at the named object, and naming (vocal choice).
+
+    probe: for each of the four toy words, does the heard word's embedding pick out the view of
+           the right toy among the four (chance 0.25)? Uses the cross-modal projections, so it
+           tests the representation, not behaviour.
+    look:  two toys ahead, left and right; the caregiver says one name; does the body turn
+           toward it within `look_steps` (chance 0.5)? Behavioural, policy frozen.
+    name:  with a toy in view, which of the four words' syllables does the vocal head prefer
+           (chance about 0.25; bodo and boka share their first syllable)?
+    """
+    from simworld.layout import OBJECT_KINDS
+
+    life = h.life(seed, **{"world.weather": False})
+    agent: Any = life.agent
+    if not hasattr(agent, "word_embedding"):
+        life.close()
+        return {"score": None, "note": "no learning brain"}
+    w = _quiet_scene(life)
+    names = [OBJECT_KINDS[k][5] for k in WORDS]
+    tf = life.clocks.features()
+    views, heard = [], []
+    for kind, word in zip(WORDS, names):
+        oid = _spawn_kind(w, kind, [21.2, 20.0])
+        passive_step(life)
+        passive_step(life)
+        _, v = agent.word_embedding(stack_obs(life.obs), tf)
+        views.append(v[0])
+        frames = _say(life, w, word, [21.6, 20.6])  # caregiver beside the toy, as when naming
+        loud = [f for f in frames if f["audio_dir"][2] > life.cfg.language.loud_threshold] or frames
+        a, _ = agent.word_embedding(stack_obs(loud), np.repeat(tf, len(loud), 0))
+        heard.append(a.mean(0))
+        w.objs[oid].hidden = True
+        w.caregiver.pos = np.array([20.0, 23.5])
+    sim = np.stack(heard) @ np.stack(views).T
+    probe = float(np.mean(sim.argmax(1) == np.arange(len(WORDS))))
+
+    # naming: vocal preference while looking at each toy
+    from simworld.caregiver import word_tokens
+
+    naming = 0
+    for i, kind in enumerate(WORDS):
+        oid = _spawn_kind(w, kind, [21.2, 20.0])
+        passive_step(life)
+        info = passive_step(life)
+        x = torch.cat([torch.cat([agent.h, agent.z], -1), agent._t(np.concatenate(
+            [life.drives.x, life.clocks.features()], -1), torch.float32)], -1)
+        with torch.no_grad():
+            p = agent.actor.dists(x)[1].probs[0].cpu().numpy()
+        scores = [np.mean([p[t] for t in word_tokens(nm)]) for nm in names]
+        naming += int(int(np.argmax(scores)) == i)
+        w.objs[oid].hidden = True
+        del info
+    life.close()
+
+    look = 0
+    trials = 4
+    for k in range(trials):
+        life = h.life(seed * 10 + k, **{"world.weather": False})
+        w = _quiet_scene(life)
+        a, b = k % len(WORDS), (k + 1) % len(WORDS)
+        side = 1.0 if k % 2 == 0 else -1.0  # +1: the named toy is on the agent's left
+        _spawn_kind(w, WORDS[a], [21.5, 20.0 + 1.2 * side])
+        _spawn_kind(w, WORDS[b], [21.5, 20.0 - 1.2 * side])
+        life.obs = [w._observe()]
+        h0 = w.heading
+        w.caregiver.pos = np.array([19.0, 20.0])  # behind the agent: the voice gives no direction cue
+        w.command("caregiver", {"action": "say", "tokens": word_tokens(names[a]) * 2})
+        for _ in range(thr.get("look_steps", 12)):
+            life.tick()
+        dyaw = math.atan2(math.sin(w.heading - h0), math.cos(w.heading - h0))
+        look += int(np.sign(dyaw) == side)
+        life.close()
+    return {"score": probe, "probe": probe, "look": look / trials, "naming": naming / len(WORDS),
+            "note": "score = word-to-view probe (chance 0.25); look chance 0.5; naming chance ~0.25"}
 
 
 SCENARIOS: dict[str, Callable[[Harness, int, dict], Result]] = {
@@ -343,7 +452,7 @@ def run_suite(cfg: Config, run_dir: Path | None, thresholds: dict, seeds: list[i
             continue
         thr = thresholds.get(name, {})
         res = [fn(h, s, thr) for s in seeds]
-        out.append(aggregate(name, res, thr) if name != "language_grounding" else {"name": name, **res[0]})
+        out.append(aggregate(name, res, thr))
     return out
 
 

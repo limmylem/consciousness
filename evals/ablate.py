@@ -28,6 +28,8 @@ ABLATIONS: dict[str, dict[str, object]] = {
     "no_drives": {"drives.enabled": False, "neuromod.enabled": False},
     "no_priors": {"brainstem.enabled": False},
     "no_learning": {"train.enabled": False},
+    "no_curriculum": {"curriculum.enabled": False},
+    "no_language": {"language.enabled": False, "language.inner_voice": False},
 }
 
 

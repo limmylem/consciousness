@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS benchmarks (real_t REAL, step INTEGER, name TEXT, var
                                        seed INTEGER, score REAL, passed INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS lifelog (step INTEGER, world_t REAL, real_t REAL, kind TEXT,
                                     message TEXT);
+CREATE TABLE IF NOT EXISTS inner_voice (step INTEGER, world_t REAL, real_t REAL, body INTEGER,
+                                        token INTEGER, syllable TEXT);
+CREATE TABLE IF NOT EXISTS episodes (body INTEGER, life INTEGER, kind TEXT, start_step INTEGER,
+                                     end_step INTEGER, start_world_t REAL, end_world_t REAL,
+                                     ended_by TEXT, peak_surprise REAL, data TEXT);
 """
 
 
@@ -76,6 +81,17 @@ class LifeLog:
         vals = [json.dumps(v, default=float) if isinstance(v, dict | list) else v for v in row.values()]
         with self.lock:
             self.db.execute(f"INSERT INTO {table} ({cols}) VALUES ({q})", vals)
+            self.db.commit()
+
+    def insert_many(self, table: str, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        cols = list(rows[0])
+        q = ",".join("?" for _ in cols)
+        vals = [[json.dumps(r[c], default=float) if isinstance(r[c], dict | list) else r[c] for c in cols]
+                for r in rows]
+        with self.lock:
+            self.db.executemany(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({q})", vals)
             self.db.commit()
 
     def flush(self) -> None:

@@ -29,6 +29,10 @@ def test_dashboard_endpoints(client):
     assert c.get("/api/table/sleeps").status_code == 200
     assert c.get("/api/table/nope").status_code == 404
     assert c.get("/api/concepts").status_code == 200
+    sm = c.get("/api/self").json()
+    assert {"temperament", "body_err", "inner", "outward", "curriculum"} <= set(sm)
+    assert sm["adapter"] is None and sm["curriculum"]["stage"] == "nursery"
+    assert c.get("/api/table/episodes").status_code == 200 and c.get("/api/table/inner_voice").status_code == 200
 
 
 def test_dashboard_controls(client):

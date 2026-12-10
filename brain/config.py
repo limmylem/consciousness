@@ -243,6 +243,29 @@ class CurriculumCfg(_M):
     stages: list[StageCfg] = Field(default_factory=_default_stages)
 
 
+class LanguageCfg(_M):
+    """Grounded words and the inner voice (M12). Words are sound only (D-007)."""
+
+    enabled: bool = True  # cross-modal contrast between what is heard and what is seen
+    contrast_weight: float = 0.1
+    temperature: float = 0.1
+    proj_dim: int = 32
+    loud_threshold: float = 0.15  # audio loudness that counts as "something was said"
+    max_pairs: int = 64
+    inner_voice: bool = True  # internal token stream fed to the workspace, never emitted
+    inner_after_vocal: int = 50  # outward vocalisations before the inner voice starts
+    inner_salience: float = 0.4
+
+
+class SelfModelCfg(_M):
+    """Layered self-model (M12): body and interoceptive prediction, autobiography, temperament."""
+
+    enabled: bool = True
+    every: int = 10  # steps between body/intero self-prediction measurements
+    temperament_rate: float = 0.001  # EMA rate per step (slow-moving traits)
+    episode_max_steps: int = 2400  # an episode also ends after this many steps
+
+
 class AdapterCfg(_M):
     """Optional pretrained text adapter. OFF by default.
 
@@ -251,6 +274,7 @@ class AdapterCfg(_M):
     """
 
     enabled: bool = False
+    lexicon: str = "configs/lexicon.yaml"  # human-written syllable-word glosses for display
 
 
 class Config(_M):
@@ -269,6 +293,8 @@ class Config(_M):
     sleep: SleepCfg = Field(default_factory=SleepCfg)
     governor: GovernorCfg = Field(default_factory=GovernorCfg)
     curriculum: CurriculumCfg = Field(default_factory=CurriculumCfg)
+    language: LanguageCfg = Field(default_factory=LanguageCfg)
+    selfmodel: SelfModelCfg = Field(default_factory=SelfModelCfg)
     adapter: AdapterCfg = Field(default_factory=AdapterCfg)
 
 

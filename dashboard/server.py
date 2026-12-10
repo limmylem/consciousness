@@ -16,6 +16,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from brain.png import encode_png, upscale
+from bridge.schema import load_schema
+
+from .adapter import WARNING, Adapter
 
 STATIC = Path(__file__).with_name("static")
 
@@ -34,6 +37,7 @@ def _jsonable(x: Any) -> Any:
 
 def create_app(life: Any) -> FastAPI:
     app = FastAPI(title="MIND dashboard")
+    adapter = Adapter(life.cfg.adapter.lexicon) if life.cfg.adapter.enabled else None
 
     def snap() -> dict[str, Any]:
         with life.lock:
@@ -87,7 +91,8 @@ def create_app(life: Any) -> FastAPI:
 
     @app.get("/api/table/{name}")
     def table(name: str, limit: int = 50) -> JSONResponse:
-        allowed = {"sleeps": "end_step", "daydreams": "step", "benchmarks": "real_t", "lifelog": "step"}
+        allowed = {"sleeps": "end_step", "daydreams": "step", "benchmarks": "real_t", "lifelog": "step",
+                   "inner_voice": "step", "episodes": "end_step"}
         if name not in allowed:
             raise HTTPException(404)
         life.log.flush()
@@ -96,6 +101,31 @@ def create_app(life: Any) -> FastAPI:
             cols = [c[0] for c in cur.description]
             rows = cur.fetchall()
         return JSONResponse([dict(zip(cols, r)) for r in rows])
+
+    @app.get("/api/self")
+    def self_model(limit: int = 12) -> JSONResponse:
+        """Self-model layers, curriculum stage, inner voice vs outward speech (logged separately)."""
+        life.log.flush()
+        with life.log.lock:
+            inner = life.log.db.execute("SELECT step, body, token, syllable FROM inner_voice ORDER BY step DESC "
+                                        "LIMIT ?", (limit,)).fetchall()
+            outward = life.log.db.execute("SELECT step, body, data FROM events WHERE type='vocal' ORDER BY step "
+                                          "DESC LIMIT ?", (limit,)).fetchall()
+        syl = load_schema()["syllables"]
+        out = [{"step": r[0], "body": r[1], "token": json.loads(r[2])["token"]} for r in outward]
+        for o in out:
+            o["syllable"] = syl[o["token"] - 1] if 0 < o["token"] <= len(syl) else "?"
+        inn = [{"step": r[0], "body": r[1], "token": r[2], "syllable": r[3]} for r in inner]
+        if adapter is not None:
+            for rows in (out, inn):
+                for r in rows:
+                    r["gloss"] = adapter.translate([r["token"]])
+        st = life.curriculum
+        return JSONResponse(_jsonable({
+            **life.selfmodel.summary(), "inner": inn, "outward": out,
+            "curriculum": {"enabled": st.cfg.enabled, "stage": st.current.name, "index": st.stage,
+                           "last_check": st.history[-1] if st.history else None},
+            "adapter": WARNING if adapter is not None else None}))
 
     @app.get("/api/events")
     def events(type: str | None = None, limit: int = 100) -> JSONResponse:

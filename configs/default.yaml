@@ -191,5 +191,23 @@ curriculum:
     feeds: false
     demonstrates: false
     gates: {}
+language:
+  enabled: true
+  contrast_weight: 0.1
+  temperature: 0.1
+  proj_dim: 32
+  loud_threshold: 0.15
+  max_pairs: 64
+  inner_voice: true
+  inner_after_vocal: 50
+  inner_salience: 0.4
+selfmodel:
+  enabled: true
+  every: 10
+  temperament_rate: 0.001
+  episode_max_steps: 2400
+# Display-only syllable glosses. OFF by default: enabling it breaks the born-from-scratch premise
+# for what the dashboard shows. Never used for decisions or learning.
 adapter:
   enabled: false
+  lexicon: configs/lexicon.yaml

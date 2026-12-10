@@ -3,7 +3,7 @@ PY := $(VENV)/bin/python
 CONFIG ?= configs/default.yaml
 RUN ?= latest
 
-.PHONY: setup test test-all lint life childhood bench ablate kill world-server immutable
+.PHONY: setup test test-all lint life childhood bench ablate kill world-server immutable verify-core propose experiment approve
 
 setup:
 	python3 -m venv $(VENV)
@@ -38,5 +38,20 @@ kill:
 world-server:
 	$(PY) -m simworld.server --port 8770
 
+# (human only) re-record the immutable core checksums after a deliberate change to the core
 immutable:
 	$(PY) -m brain.immutable --write
+
+verify-core:
+	$(PY) -m brain.immutable --verify
+
+# experiment loop: make propose RUN=runs/<life>; make experiment ID=<id> STEPS=5000; make approve ID=<id>
+STEPS ?= 5000
+propose:
+	$(PY) -m lab.loop propose --base $(RUN)
+
+experiment:
+	$(PY) -m lab.loop run $(ID) --steps $(STEPS)
+
+approve:
+	$(PY) -m brain.approval approve $(ID)

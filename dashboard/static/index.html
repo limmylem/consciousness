@@ -128,6 +128,21 @@ th { color: var(--text-secondary); font-weight: normal; }
     <div class="sub">Concept prototypes (clusters of latent states), projected to 2D; size = how often visited.</div>
   </section>
   <section>
+    <h2>Self-model</h2>
+    <div class="sub">Statistics the system keeps about its own body and history. Descriptive labels, not claims about experience.</div>
+    <div id="selfm"></div>
+  </section>
+  <section>
+    <h2>Speech: outward and inner voice</h2>
+    <div class="sub">Outward = sounds actually produced. Inner voice = tokens fed back into the workspace but never emitted. Logged separately.</div>
+    <div id="adapterwarn" class="sub"></div>
+    <div class="row"><div id="outward" style="flex:1"></div><div id="innerv" style="flex:1"></div></div>
+  </section>
+  <section class="wide">
+    <h2>Autobiography (recent episodes)</h2>
+    <div id="episodes"></div>
+  </section>
+  <section>
     <h2>Sleep log</h2>
     <div id="sleeps"></div>
   </section>

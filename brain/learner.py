@@ -73,7 +73,11 @@ class LearningAgent:
         self.rssm = RSSM(m)
         feat = self.rssm.feat_dim
         self.feat_dim = feat
-        self.perc = nn.ModuleDict({"state": nn.Linear(m.deter, m.d_token), "mem": nn.Linear(feat, m.d_token)})
+        lang = cfg.language
+        self.perc = nn.ModuleDict({"state": nn.Linear(m.deter, m.d_token), "mem": nn.Linear(feat, m.d_token),
+                                   "inner": nn.Embedding(13, m.d_token),  # inner-voice token (0 = silent)
+                                   "lang_a": nn.Linear(m.d_token, lang.proj_dim),  # heard-sound projection
+                                   "lang_v": nn.Linear(m.d_token, lang.proj_dim)})  # seen-scene projection
         w = cfg.workspace
         self.ws = Workspace(m.d_token, w.n_slots, w.heads, m.embed, w.salience_bias) if w.enabled else None
         self.dec = Decoders(m, feat, S)
@@ -93,7 +97,7 @@ class LearningAgent:
         self.rng = np.random.default_rng(cfg.run.seed + 7)
         self.replay = Replay(B, cfg.memory.capacity, S, len(DRIVE_NAMES), N_TIME_FEATURES, self.rng,
                              cfg.memory.priority_alpha, cfg.memory.prioritised,
-                             extra={"mem": (feat,), "mem_sim": ()})
+                             extra={"mem": (feat,), "mem_sim": (), "inner": ()})
         self.index = LatentIndex(cfg.memory.index_capacity, feat, self.rng)
         self.concepts = Concepts(cfg.memory.concepts, feat, self.rng)
         self.h, self.z = self.rssm.initial(B, self.device)
@@ -111,6 +115,11 @@ class LearningAgent:
         self.last_sal = np.zeros((B, len(TOKEN_NAMES)), np.float32)
         self.last_attn = np.zeros((B, w.n_slots, len(TOKEN_NAMES)), np.float32)
         self.idle = np.zeros(B, bool)
+        self.inner_prev = np.zeros(B, np.int64)
+        self.inner_tok = np.zeros(B, np.int64)  # what the inner voice "said" last step (never emitted)
+        self.n_vocal = 0  # outward vocalisations so far (the inner voice starts after enough of them)
+        self.inner_log: list[dict[str, Any]] = []
+        self.self_pred = {"body_err": np.zeros(B, np.float32), "intero_err": np.zeros(B, np.float32)}
         self.surprise_mean = EMA(0.01)
         self.loss_fast = EMA(cfg.curiosity.progress_fast)
         self.loss_slow = EMA(cfg.curiosity.progress_slow)
@@ -168,12 +177,22 @@ class LearningAgent:
     def _gain(self, drives: torch.Tensor) -> torch.Tensor | float:
         return 1.0 + drives[..., IDX["arousal"]] if self.cfg.neuromod.enabled else 1.0
 
+    @property
+    def inner_active(self) -> bool:
+        lc = self.cfg.language
+        return lc.inner_voice and self.n_vocal >= lc.inner_after_vocal
+
+    def _inner_sal(self, inner: torch.Tensor) -> torch.Tensor:
+        return (inner > 0).float() * self.cfg.language.inner_salience
+
     def perceive(self, tokens: torch.Tensor, e_cat: torch.Tensor, h: torch.Tensor, mem: torch.Tensor,
-                 sal: torch.Tensor, gain: torch.Tensor | float) -> tuple[torch.Tensor, torch.Tensor | None]:
+                 sal: torch.Tensor, gain: torch.Tensor | float, inner: torch.Tensor
+                 ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Embedding for the posterior: through the workspace, or a plain concatenation (ablation)."""
         if self.ws is None:
             return e_cat, None
-        toks = torch.cat([tokens, self.perc["state"](h)[:, None], self.perc["mem"](mem)[:, None]], 1)
+        toks = torch.cat([tokens, self.perc["state"](h)[:, None], self.perc["mem"](mem)[:, None],
+                          self.perc["inner"](inner)[:, None]], 1)
         return self.ws(toks, sal, gain)
 
     # ------------------------------------------------------------------ acting
@@ -192,8 +211,11 @@ class LearningAgent:
             self.mem_now, self.sim_now, _ = self.index.similar(q, cfg.memory.retrieval_k, MEM_MIN_AGE * self.B,
                                                                self.env_steps)
         mem, sim = self._t(self.mem_now, torch.float32), self._t(self.sim_now, torch.float32)
-        sal = salience(ot, self.prev_vision, dr, sim, tf)
-        e, attn = self.perceive(tokens, e_cat, self.h, mem, sal, self._gain(dr))
+        inner = self._t(self.inner_tok)
+        sal = salience(ot, self.prev_vision, dr, sim, tf, self._inner_sal(inner))
+        e, attn = self.perceive(tokens, e_cat, self.h, mem, sal, self._gain(dr), inner)
+        if cfg.selfmodel.enabled and self.ticks % cfg.selfmodel.every == 0:
+            self._self_predict(torch.cat([self.h, prior.mean], -1), preprocess(ot, tf))
         post = self.rssm.post(self.h, e)
         self.z = post.sample()
         self.prev_vision = ot["vision"]
@@ -222,13 +244,45 @@ class LearningAgent:
         explore = 1.0 + 0.5 * dr[:, IDX["arousal"], None] if cfg.neuromod.enabled else 1.0
         _, parts = self.actor.sample(torch.cat([feat, ctx], -1), explore)
         value = self.critic(torch.cat([feat, ctx], -1))
+        self._inner_step(torch.cat([feat, ctx], -1), obs)
         self.ticks += 1
         info = {"surprise": sn, "surprise_kl": kl.astype(np.float32),
                 "progress": np.full(self.B, self.progress, np.float32), "value": value.cpu().numpy(),
                 "recall_sim": self.sim_now.copy(), "idle": self.idle.astype(np.float32),
-                "concept": self.concept_now.astype(np.float32)}
+                "concept": self.concept_now.astype(np.float32),
+                "inner": self.inner_tok.astype(np.float32),
+                "self_body_err": self.self_pred["body_err"], "self_intero_err": self.self_pred["intero_err"]}
         return AgentOut(parts["cont"].cpu().numpy(), parts["vocal"].cpu().numpy(),
                         parts["sleep"].long().cpu().numpy(), info)
+
+    def _inner_step(self, x: torch.Tensor, obs: dict[str, np.ndarray]) -> None:
+        """Inner voice: sample a token from the same vocal head, but never emit it.
+
+        The token is perceived next step as a workspace token, so the agent can "hear" its own
+        unspoken words. Before the agent has vocalised enough, the inner voice is silent.
+        """
+        self.inner_prev = self.inner_tok.copy()  # the token that was perceived this step
+        if not self.inner_active:
+            self.inner_tok = np.zeros(self.B, np.int64)
+            return
+        _, voc, _ = self.actor.dists(x)
+        tok = voc.sample().cpu().numpy().astype(np.int64)
+        tok[obs["intero"][:, 5] > 0.5] = 0  # quiet while asleep
+        for b in np.nonzero((tok > 0) & (tok != self.inner_tok))[0]:
+            self.inner_log.append({"step": self.env_steps // self.B, "body": int(b),
+                                   "world_t": float(obs["time"][b, 0]), "token": int(tok[b])})
+        self.inner_tok = tok
+
+    @torch.no_grad()
+    def _self_predict(self, prior_feat: torch.Tensor, x: dict[str, torch.Tensor]) -> None:
+        """Body model and interoceptive self-prediction: how well did the world model's prior
+        (before seeing this step) predict the body's own proprioception and interoception?"""
+        self.self_pred["body_err"] = (self.dec.vec["proprio"](prior_feat) - x["proprio"]).pow(2).mean(-1).cpu().numpy()
+        self.self_pred["intero_err"] = (self.dec.vec["intero"](prior_feat) - x["intero"]).pow(2).mean(-1).cpu().numpy()
+
+    def pop_inner_voice(self) -> list[dict[str, Any]]:
+        out, self.inner_log = self.inner_log, []
+        return out
 
     def observe(self, tr: Transition) -> None:
         act = encode_action(tr.action, tr.vocal, tr.sleep)
@@ -242,7 +296,8 @@ class LearningAgent:
             row.update(action=act[b], reward=tr.reward[b], terminal=bool(tr.terminal[b]),
                        is_first=bool(self.first[b]), drives=tr.drives[b], tfeat=tr.tfeat[b],
                        world_t=tr.world_t[b], real_t=tr.real_t, surprise=self.last_surprise[b],
-                       priority=prio, mem=self.mem_now[b], mem_sim=self.sim_now[b])
+                       priority=prio, mem=self.mem_now[b], mem_sim=self.sim_now[b],
+                       inner=float(self.inner_prev[b]))
             self.replay.add(b, row)
             self.first[b] = False
             if tr.terminal[b] and tr.next_obs is not None:  # remember what death looked like
@@ -250,14 +305,16 @@ class LearningAgent:
                 dead.update(action=np.zeros(21, np.float32), reward=0.0, terminal=False, is_first=False,
                             drives=tr.drives[b], tfeat=tr.tfeat[b], world_t=tr.world_t[b],
                             real_t=tr.real_t, surprise=0.0, priority=prio + 1.0,
-                            mem=self.mem_now[b], mem_sim=0.0)
+                            mem=self.mem_now[b], mem_sim=0.0, inner=0.0)
                 self.replay.add(b, dead)
+        self.n_vocal += int((np.asarray(tr.vocal) > 0).sum())
         self.env_steps += self.B
         self.since_train += self.B
 
     def reset_body(self, b: int) -> None:
         self.h[b] = 0
         self.z[b] = 0
+        self.inner_tok[b] = 0
         self.prev_action[b] = 0
         self.first[b] = True
 
@@ -378,7 +435,8 @@ class LearningAgent:
         N, L = e_cat.shape[:2]
         prev_v = torch.cat([obs["vision"][:, :1], obs["vision"][:, :-1]], 1)
         prev_v = torch.where(batch["is_first"][..., None, None, None], obs["vision"], prev_v)
-        sal = salience(obs, prev_v, batch["drives"], batch["mem_sim"], batch["tfeat"])
+        inner = batch["inner"].long()
+        sal = salience(obs, prev_v, batch["drives"], batch["mem_sim"], batch["tfeat"], self._inner_sal(inner))
         gain = self._gain(batch["drives"])
         h, z = self.rssm.initial(N, self.device)
         a_prev = torch.zeros(N, 21, device=self.device)
@@ -388,7 +446,7 @@ class LearningAgent:
             h, z, a_prev = h * keep, z * keep, a_prev * keep
             h, prior = self.rssm.img_step(h, z, a_prev)
             g = gain[:, i] if isinstance(gain, torch.Tensor) else gain
-            e, _ = self.perceive(tokens[:, i], e_cat[:, i], h, batch["mem"][:, i], sal[:, i], g)
+            e, _ = self.perceive(tokens[:, i], e_cat[:, i], h, batch["mem"][:, i], sal[:, i], g, inner[:, i])
             post = self.rssm.post(h, e)
             z = post.rsample()
             hs.append(h)
@@ -400,7 +458,7 @@ class LearningAgent:
             a_prev = batch["action"][:, i]
         st = lambda xs: torch.stack(xs, 1)  # noqa: E731
         return {"h": st(hs), "z": st(zs), "feat": torch.cat([st(hs), st(zs)], -1), "embed": e_cat, "x": x,
-                "post": Normal(st(pm), st(ps)), "prior": Normal(st(qm), st(qs))}
+                "tokens": tokens, "post": Normal(st(pm), st(ps)), "prior": Normal(st(qm), st(qs))}
 
     def world_model_loss(self, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, dict[str, float], dict]:
         m = self.cfg.model
@@ -417,11 +475,45 @@ class LearningAgent:
         c_loss = (F.binary_cross_entropy_with_logits(c_logit, c_tgt, reduction="none") * mask).sum() \
             / mask.sum().clamp(min=1)
         loss = recon + m.kl_beta * kl + r_loss + c_loss
-        metrics = {"wm/loss": float(loss.detach()), "wm/kl": float(raw_kl.detach().mean()),
+        lang_loss, lang_m = self.word_contrast(seq["tokens"], batch)
+        loss = loss + self.cfg.language.contrast_weight * lang_loss
+        metrics = {**lang_m,"wm/loss": float(loss.detach()), "wm/kl": float(raw_kl.detach().mean()),
                    "wm/recon": float(recon.detach()), "wm/reward_loss": float(r_loss.detach()),
                    "wm/cont_loss": float(c_loss.detach())}
         metrics.update({f"wm/err_{k}": float(v.detach().mean()) for k, v in errs.items()})
         return loss, metrics, seq
+
+    def word_contrast(self, tokens: torch.Tensor, batch: dict[str, torch.Tensor]
+                      ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Cross-modal contrast: when something is heard, the heard sound should pick out the
+        scene seen at the same moment from the other heard moments in the batch (InfoNCE).
+        This is how syllables can come to stand for things; nothing tells it which word is which."""
+        lc = self.cfg.language
+        zero = torch.zeros((), device=self.device)
+        if not lc.enabled:
+            return zero, {}
+        loud = (batch["audio_dir"][..., 2] > lc.loud_threshold).flatten()
+        idx = torch.nonzero(loud).squeeze(-1)
+        if idx.numel() < 4:
+            return zero, {"lang/pairs": float(idx.numel())}
+        if idx.numel() > lc.max_pairs:
+            idx = idx[torch.randperm(idx.numel(), device=self.device)[:lc.max_pairs]]
+        tk = tokens.flatten(0, 1)[idx]
+        a = F.normalize(self.perc["lang_a"](tk[:, 1]), dim=-1)  # audio token
+        v = F.normalize(self.perc["lang_v"](tk[:, 0]), dim=-1)  # vision token
+        logits = a @ v.T / lc.temperature
+        tgt = torch.arange(len(idx), device=self.device)
+        loss = 0.5 * (F.cross_entropy(logits, tgt) + F.cross_entropy(logits.T, tgt))
+        acc = float((logits.argmax(1) == tgt).float().mean())
+        return loss, {"lang/contrast": float(loss.detach()), "lang/match_acc": acc, "lang/pairs": float(len(idx))}
+
+    @torch.no_grad()
+    def word_embedding(self, obs: dict[str, np.ndarray], tfeat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(heard-sound embedding, seen-scene embedding) for a batch of observations (for probes)."""
+        tokens, _ = self.enc(preprocess(self._obs_t(obs), self._t(tfeat, torch.float32)))
+        a = F.normalize(self.perc["lang_a"](tokens[:, 1]), dim=-1)
+        v = F.normalize(self.perc["lang_v"](tokens[:, 0]), dim=-1)
+        return a.cpu().numpy(), v.cpu().numpy()
 
     def update(self) -> dict[str, float]:
         cfg = self.cfg
@@ -575,6 +667,7 @@ class LearningAgent:
                                                     ("actor", self.opt_actor), ("critic", self.opt_critic))},
             "state": {"h": self.h, "z": self.z, "prev_action": self.prev_action, "first": self.first,
                       "updates": self.updates, "env_steps": self.env_steps, "ticks": self.ticks,
+                      "n_vocal": self.n_vocal, "inner_tok": self.inner_tok,
                       "ema": [self.surprise_mean.value, self.loss_fast.value, self.loss_slow.value,
                               self.intr_scale.value, self.ret_scale.value]},
             "index": self.index.state_dict(), "concepts": self.concepts.state_dict(),
@@ -591,6 +684,8 @@ class LearningAgent:
         s = d["state"]
         self.h, self.z, self.prev_action = s["h"], s["z"], s["prev_action"]
         self.first, self.updates, self.env_steps, self.ticks = s["first"], s["updates"], s["env_steps"], s["ticks"]
+        self.n_vocal = int(s.get("n_vocal", 0))
+        self.inner_tok = np.asarray(s.get("inner_tok", np.zeros(self.B, np.int64)))
         (self.surprise_mean.value, self.loss_fast.value, self.loss_slow.value,
          self.intr_scale.value, self.ret_scale.value) = s["ema"]
         self.index.load_state_dict(d["index"])
@@ -606,4 +701,6 @@ class LearningAgent:
                 "recall_sim": float(self.sim_now[0]), "concept": int(self.concept_now[0]),
                 "concept_counts": self.concepts.counts.tolist(), "memories_indexed": self.index.n,
                 "idle": bool(self.idle[0]), "daydreams": self.n_daydreams,
-                "metrics": {k: v for k, v in self.last_metrics.items() if k.startswith(("wm/", "ac/"))}}
+                "inner_voice": int(self.inner_tok[0]), "inner_active": self.inner_active, "n_vocal": self.n_vocal,
+                "self_pred": {k: float(v[0]) for k, v in self.self_pred.items()},
+                "metrics": {k: v for k, v in self.last_metrics.items() if k.startswith(("wm/", "ac/", "lang/"))}}

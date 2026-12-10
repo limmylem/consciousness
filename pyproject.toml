@@ -22,7 +22,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["brain*", "bridge*", "simworld*", "evals*", "dashboard*"]
+include = ["brain*", "bridge*", "simworld*", "evals*", "dashboard*", "lab*"]
 
 [tool.setuptools.package-data]
 bridge = ["schema.json", "sounds.json"]
@@ -41,7 +41,7 @@ ignore = ["E741", "B905", "SIM108", "SIM115"]
 python_version = "3.11"
 ignore_missing_imports = true
 warn_unused_ignores = false
-files = ["brain", "bridge", "simworld", "evals", "dashboard"]
+files = ["brain", "bridge", "simworld", "evals", "dashboard", "lab"]
 check_untyped_defs = false
 
 [tool.pytest.ini_options]

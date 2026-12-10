@@ -132,3 +132,35 @@ replaced by food demonstrations (walk to food, point, call). This is the
 "caregiver demonstrations" item: the caregiver shows where things are; it never
 moves the infant's body. Gate thresholds are first guesses and are not tuned
 against results.
+
+## D-018 — Word learning by audio–vision contrast, not a lexicon
+The brief asks for cross-modal prediction and contrast. The audio token
+already feeds the world model, which must predict sounds from the scene (and
+the reverse). On top of that, a contrastive loss aligns heard sounds with the
+scene at the same moment. "Heard" is a loudness threshold on the agent's own
+hearing; the world never tells the brain when the caregiver speaks. The
+language benchmark's headline score is a representational probe (does the
+heard word pick out the right toy's view?). Looking at the named object and
+naming are reported alongside it, behavioural and policy-frozen; they are
+expected to sit near chance until the policy is rewarded for them, and nothing
+rewards that yet.
+
+## D-019 — The inner voice reuses the vocal head
+The inner voice is a second sample from the same vocal distribution, perceived
+on the next step as a workspace token and never emitted. A separate inner head
+would have no training signal of its own. Sharing the head means inner speech
+is "what it would have said". It starts only after the agent has vocalised
+outwardly (`language.inner_after_vocal`), per the brief.
+
+## D-020 — The self-model is descriptive
+The four layers are statistics computed from signals the brain already has
+(world-model prior errors, events, drives, actions). They are logged and shown
+but not fed back into control, so they cannot yet be credited with any
+behaviour. Feeding the temperament or autobiography into the policy would be a
+later, separately ablated step.
+
+## D-021 — The adapter is a lexicon lookup and lives in the dashboard
+No pretrained model ships and the runtime has no network, so the optional
+adapter is a lookup over human-written glosses with the same `translate`
+interface a pretrained translator would have. It sits in `dashboard/`, so the
+brain cannot use it for decisions or learning.

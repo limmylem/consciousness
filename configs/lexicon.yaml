@@ -1,0 +1,11 @@
+# Human-written glosses used ONLY by the optional display adapter (adapter.enabled, off by default).
+# Turning the adapter on breaks the born-from-scratch premise for what the dashboard shows:
+# these glosses are human knowledge, not something MIND learned. They never reach the brain.
+words:
+  baba: ball
+  bodo: block
+  kapa: cup
+  boka: box
+  nana: food
+  lala: (soothing)
+  mimi: bitter mushroom

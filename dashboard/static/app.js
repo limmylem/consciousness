@@ -79,7 +79,7 @@ function table(el, rows, cols) {
 }
 
 const DRIVES = ["hunger", "thirst", "fatigue", "temperature", "pain", "social_need", "curiosity", "arousal", "stress", "mood"];
-const LEARN = ["wm/loss", "reward/total", "brainstem/blend", "ac/return"];
+const LEARN = ["wm/loss", "reward/total", "brainstem/blend", "ac/return", "lang/contrast", "self/body_err"];
 const SURPRISE = ["agent/surprise", "wm/kl", "wm/err_vision", "wm/progress"];
 
 async function tickFast() {
@@ -116,6 +116,18 @@ async function tickSlow() {
     table($("sleeps"), await get("/api/table/sleeps?limit=8"), [["body", "body", 0], ["start_world_t", "start", 0], ["end_world_t", "end", 0], ["updates", "updates", 0], ["wm_loss_before", "WM loss before", 2], ["wm_loss_after", "after", 2], ["dreams", "dreams", 0]]);
     table($("bench"), await get("/api/table/benchmarks?limit=12"), [["name", "benchmark"], ["variant", "variant"], ["score", "score", 3], ["passed", "pass", 0]]);
     drawConcepts(await get("/api/concepts"));
+    const sm = await get("/api/self");
+    const tr = sm.temperament || {};
+    $("selfm").innerHTML = `<div class="sub">curriculum stage <b>${sm.curriculum?.stage ?? "–"}</b>${sm.curriculum?.enabled ? "" : " (curriculum off)"} · lives per body ${(sm.lives || []).join(", ")}</div>` +
+      `<div class="sub">body-model error ${fmt(sm.body_err, 4)} · interoceptive self-prediction error ${fmt(sm.intero_err, 4)} (prior vs. what the body then sensed)</div>` +
+      Object.entries(tr).map(([k, v]) => `<div class="gauge"><span>${k.replace("_", " ")}</span><div class="bar"><div style="width:${Math.round(Math.min(1, Math.max(0, v ?? 0)) * 100)}%"></div></div><span class="num">${fmt(v, 3)}</span></div>`).join("");
+    $("adapterwarn").textContent = sm.adapter ? "⚠ " + sm.adapter : "Adapter off: only raw syllables are shown.";
+    const sp = sm.adapter ? [["step", "step", 0], ["syllable", "syllable"], ["gloss", "gloss"]] : [["step", "step", 0], ["body", "body", 0], ["syllable", "syllable"]];
+    table($("outward"), sm.outward || [], sp);
+    table($("innerv"), sm.inner || [], sp);
+    const eps = await get("/api/table/episodes?limit=8");
+    eps.forEach((e) => { const d = JSON.parse(e.data || "{}"); e.what = Object.entries(d.events || {}).map(([k, n]) => `${k}×${n}`).join(" ") || "–"; e.hunger = d.mean_drives?.hunger; e.mood = d.mean_drives?.mood; });
+    table($("episodes"), eps, [["body", "body", 0], ["life", "life", 0], ["kind", "kind"], ["start_world_t", "from (world s)", 0], ["end_world_t", "to", 0], ["ended_by", "ended by"], ["hunger", "mean hunger", 2], ["mood", "mean mood", 2], ["what", "what happened"]]);
   } catch (e) { /* life not ready */ }
 }
 

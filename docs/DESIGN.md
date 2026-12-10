@@ -155,7 +155,7 @@ All modules are PyTorch, random init, self-supervised only. Total budget:
   model's loss EMA (fast EMA vs slow EMA).
 * **Workspace** (`workspace.py`): `n_slots` (default 6) learned slot queries
   cross-attend over the module tokens (vision, audio, touch, proprio, chem,
-  intero, time, world-model state, retrieved memory). Attention logits get an
+  intero, time, world-model state, retrieved memory, inner voice). Attention logits get an
   additive salience bias `log(ε + salience_m)` per token, where salience
   combines modality surprise, drive relevance and goal relevance. The slots
   are broadcast back: the policy and the world-model posterior both condition
@@ -179,6 +179,39 @@ All modules are PyTorch, random init, self-supervised only. Total budget:
 * **Learning schedule**: awake: one small update every `train_every` env
   steps; asleep: `sleep.updates_per_tick` large updates from prioritised
   replay. Governor caps both.
+
+### Language, inner voice and self-model (M12)
+
+* **Grounded words** (`learner.word_contrast`): words exist only as sound
+  (D-007). Whenever something loud is heard, the audio token and the vision
+  token of the same step are projected (`perc.lang_a`, `perc.lang_v`) and
+  trained with a symmetric InfoNCE loss against the other heard moments in the
+  batch (weight `language.contrast_weight`). Nothing labels which sound goes
+  with which object. Because the caregiver names a toy while holding and
+  pointing at it, sound–scene pairs that co-occur reliably can come to match.
+  The same loss also pairs the caregiver's "nana" with being fed.
+* **Inner voice**: once the body has produced `language.inner_after_vocal`
+  outward vocalisations, each step the vocal head is sampled a second time.
+  That token is never sent to the world; it becomes the `inner` workspace
+  token on the next step (embedding `perc.inner`, salience
+  `language.inner_salience` while non-silent). It is stored in replay, so
+  learning sees the same input. It is logged in the `inner_voice` table,
+  separate from outward `vocal` events.
+* **Self-model** (`brain/selfmodel.py`), in layers:
+  1. body model — error of the world model's *prior* (before the step is seen)
+     in predicting proprioception;
+  2. interoceptive self-prediction — the same for interoception;
+  3. autobiography — per-body episodes cut at birth, death, sleep onset, waking
+     or `episode_max_steps`, with event counts and mean drives (`episodes`
+     table);
+  4. temperament — slow EMAs of activity, vocal rate, turning, social contact,
+     time asleep, surprise and hunger/stress/mood baselines.
+  These are measured and shown on the dashboard. They do not feed control.
+* **Display adapter** (`dashboard/adapter.py`, `adapter.enabled`, off by
+  default) glosses syllables with human-written words from
+  `configs/lexicon.yaml`. It lives outside `brain/`, a test checks that the
+  brain never imports it, and the dashboard labels it as breaking the
+  born-from-scratch premise.
 
 ## 7. Sleep (`brain/sleep.py`)
 
@@ -242,9 +275,20 @@ state.
 
 ## 12. Safety & self-improvement
 
-Experiment loop (M13) proposes config diffs only, runs them on forked
-checkpoints, requires explicit human approval to adopt. Evaluators, governor,
-kill switch and approval code are listed in `IMMUTABLE_CORE` with checksums
-verified at start-up. No network access at runtime: the brain process only
-opens a websocket to `localhost`/configured world host and the dashboard
-binds to localhost.
+* **Experiment loop** (`lab/loop.py`) proposes config diffs only (keys and ranges
+  in `lab/policy.py`). It runs each proposal and a control on forks of a life's
+  latest checkpoint for the same budget and writes a before/after report from
+  the full benchmark suite. It never adopts anything itself.
+* **Approval** (`brain/approval.py`): a person types `adopt <id>` at a
+  terminal. Adopted diffs go to `configs/adopted.yaml` and apply to new lives.
+  A later cycle whose control arm (the adopted settings) regresses past the
+  tolerance rolls the latest adoption back automatically.
+* **Immutable core** (`brain/immutable.py`): evaluators, thresholds,
+  governor, kill switch (`brain/killswitch.py`), approval and the loop policy,
+  checksummed in `configs/immutable.sha256`. Verified in CI and before every
+  loop action. The loop refuses to run on a mismatch.
+* **Rate limits**: the governor caps updates and compute per life. The loop
+  policy caps experiments per day and steps per experiment.
+* **No network at runtime**: the brain opens only the world bridge (localhost
+  by default), the dashboard binds to 127.0.0.1, and the lab writes only inside
+  the project.

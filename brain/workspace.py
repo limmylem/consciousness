@@ -13,7 +13,7 @@ learning from replay):
   touch    strongest contact + pain           proprio body acceleration
   chem     taste + smell x hunger             intero  homeostatic deviation
   time     blackout flag                      state   constant baseline
-  memory   similarity of the recalled episode
+  memory   similarity of the recalled episode inner   fixed value while the inner voice speaks
 There is no explicit goal relevance yet (MIND has no explicit goals); see DECISIONS D-012.
 """
 
@@ -23,12 +23,14 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-TOKEN_NAMES = ("vision", "audio", "touch", "proprio", "chem", "intero", "time", "state", "memory")
+TOKEN_NAMES = ("vision", "audio", "touch", "proprio", "chem", "intero", "time", "state", "memory", "inner")
 
 
 def salience(obs: dict[str, torch.Tensor], prev_vision: torch.Tensor | None, drives: torch.Tensor,
-             mem_sim: torch.Tensor, tfeat: torch.Tensor) -> torch.Tensor:
-    """(..., 9) salience in [0, 1] per token. `drives` uses brain.drives.NAMES order."""
+             mem_sim: torch.Tensor, tfeat: torch.Tensor, inner: torch.Tensor | None = None) -> torch.Tensor:
+    """(..., 10) salience in [0, 1] per token. `drives` uses brain.drives.NAMES order.
+
+    `inner` is the inner-voice salience (0 while silent or before the inner voice starts)."""
     from .drives import IDX
 
     v = obs["vision"].float() / 255.0
@@ -43,7 +45,8 @@ def salience(obs: dict[str, torch.Tensor], prev_vision: torch.Tensor | None, dri
     homeo = drives[..., :6].amax(-1)
     time = tfeat[..., 7]  # blackout flag after a restart
     state = torch.full_like(loud, 0.5)
-    s = torch.stack([dv, loud, touch, prop, chem, homeo, time, state, mem_sim], -1)
+    inner_s = torch.zeros_like(loud) if inner is None else inner.to(loud.dtype)
+    s = torch.stack([dv, loud, touch, prop, chem, homeo, time, state, mem_sim, inner_s], -1)
     return s.clamp(0.0, 1.0)
 
 

@@ -126,7 +126,47 @@ the caregiver leaves a sleeping body alone.
 ## M11 — benchmark suite and ablation runner (done; results pending)
 - `evals/benchmarks.py`: reflex integration, foraging, object permanence (violation of expectation),
   causal prediction (vs copy-last-frame), habituation + dishabituation, memory use, time awareness
-  (sleep-onset phase concentration), social following (pointing), stability; language grounding is a
-  placeholder until M12. Thresholds in `configs/benchmarks.yaml`; results go to the run's `benchmarks` table.
-- `evals/ablate.py`: full, no_sleep, no_curiosity, no_workspace, no_drives, no_priors, no_learning with the
-  same budget, writing a markdown comparison.
+  (sleep-onset phase concentration), social following (pointing), stability, and language grounding
+  (added in M12). Thresholds in `configs/benchmarks.yaml`; results go to the run's `benchmarks` table.
+- `evals/ablate.py`: full, no_sleep, no_curiosity, no_workspace, no_drives, no_priors, no_learning (and, since
+  M12, no_curriculum and no_language) with the same budget, writing a markdown comparison.
+
+## M12 — grounded language, inner voice, self-model (done; stretch goals, unmeasured)
+- Words are sound only. A contrastive loss (`learner.word_contrast`, D-018) aligns what is heard with what
+  is seen at the same moment, against other heard moments in the batch. Nothing labels the words.
+- The inner voice (D-019) is a second, never-emitted sample from the vocal head. It starts after 50 outward
+  vocalisations, re-enters as the 10th workspace token on the next step, and is logged in its own
+  `inner_voice` table, separate from outward `vocal` events.
+- The self-model (`brain/selfmodel.py`, D-020) has four layers: body-model and interoceptive self-prediction
+  errors from the world model's prior, an autobiography (`episodes` table, cut at birth, death, sleep and
+  wake), and a temperament vector of slow behaviour and drive statistics. All are shown on the dashboard and
+  logged as `self/*`. They are descriptive and do not feed control.
+- The display adapter (`dashboard/adapter.py`, D-021) is off by default, a human-written lexicon, and
+  labelled on the dashboard as breaking the born-from-scratch premise. A test checks that `brain/` never
+  imports it.
+- The language-grounding benchmark scores a word-to-view probe (chance 0.25) and also reports looking
+  toward the named toy (chance 0.5) and naming (chance ≈ 0.25).
+- **Not measured:** none of this has been trained long enough to say whether word–object associations form.
+  Looking and naming are expected to sit at chance, because nothing rewards the policy for them.
+  "Asking for food or comfort" is only the innate cry so far.
+
+## M13 — sandboxed experiment loop (done)
+- `brain/immutable.py`: the immutable core (benchmarks, thresholds, summary, governor, kill switch,
+  approval system, loop policy and itself) with sha256 checksums in `configs/immutable.sha256`, verified in
+  CI (`make verify-core`) and before every loop action. `make immutable` re-records them and is for humans
+  only.
+- `lab/policy.py` (core): the search space (hyperparameters, module switches, loss weights, each with a
+  range), at most 3 keys per proposal, 12 experiments per day, 50 k steps per experiment, and the regression
+  tolerance.
+- `lab/loop.py`: a rule-based proposer maps failing benchmarks to a written hypothesis, or explores at
+  random and says so. Each experiment forks the base life's latest checkpoint twice (control and candidate),
+  trains both for the same steps, scores both on the full suite, and writes `report.md` (before/after) and
+  `results.json`. Writes stay under `runs/lab`; a lab directory outside the project is refused.
+- `brain/approval.py` (core): adoption needs a person at a terminal typing `adopt <id>`. Adopted changes go
+  to `configs/adopted.yaml`, which `brain.cli` applies to new lives (`--no-adopted` to skip). A cycle rolls
+  back the latest adoption automatically if the control arm (the adopted settings) falls below its
+  approval-time objective by more than the tolerance.
+- Tests: core intact, tampering detected, policy limits, the loop never calls approve/reject, and a full
+  propose → run → (wrong phrase refused) → approve → regression rollback cycle on a tiny brain.
+- **Limitations:** one fork per arm, so small differences are noise. The proposer's rules are hand-written
+  guesses. The loop has not yet been run on a long life.
