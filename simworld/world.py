@@ -428,9 +428,8 @@ class World:
                 self.bush_timer[b] = 0.0
                 self._grow_fruit(b)
 
-        self._touch = np.array([mouth_touch,
-                                1.0 if self.held[0] is not None else 0.0,
-                                1.0 if self.held[1] is not None else 0.0,
+        palm = [1.0 if self.held[i] is not None else self._palm_contact(i) for i in (0, 1)]
+        self._touch = np.array([mouth_touch, palm[0], palm[1],
                                 max(front_touch, 0.8 if care_touch else 0.0),
                                 max(back_touch, 0.5 if care_touch else 0.0),
                                 0.3 if m != DEEP else 0.0], np.float32)
@@ -478,6 +477,14 @@ class World:
         self._dying_t = self._starve_t = 0.0
         self.taste[:] = 0
         self.events.append({"type": "born", "life": self.lives})
+
+    def _palm_contact(self, i: int) -> float:
+        hp = self.hand_pos(i)
+        for o in self.objs:
+            if o.graspable and o.held_by is None and not o.hidden and \
+                    np.hypot(*(o.pos - hp)) < 0.3 + o.radius:
+                return 0.5
+        return 0.0
 
     def _consume(self, o: Obj) -> None:
         if o.held_by in ("hand_l", "hand_r"):

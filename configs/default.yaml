@@ -2,6 +2,7 @@
 # Override on the CLI with --set a.b.c=value.
 run:
   seed: 0
+  on_death: rebirth
   runs_dir: runs
   run_id: null
   mode: life
@@ -29,6 +30,7 @@ world:
   n_objects: 6
   caregiver: true
   level: 0
+  start_phase: 0.3
 physiology:
   energy_decay: 0.0011111111111111111
   hydration_decay: 0.0016666666666666668
@@ -40,6 +42,10 @@ physiology:
   temp_rate: 0.005
   damage_heal: 0.016666666666666666
   min_sleep_s: 30.0
+  mortal: true
+  death_damage: 0.98
+  death_hold_s: 5.0
+  starve_s: 240.0
 brainstem:
   enabled: true
   reflexes:
@@ -50,6 +56,7 @@ brainstem:
     orienting: true
     novelty: true
     babbling: true
+    cry: true
     sleep_need: true
   beta_min: 0.0
   beta_min_safety: 0.3
@@ -71,6 +78,7 @@ drives:
   w_pain: 2.0
   w_social: 0.4
   reward_scale: 50.0
+  level_weight: 0.5
   arousal_tau: 8.0
   stress_tau: 120.0
   stress_cap: 0.85

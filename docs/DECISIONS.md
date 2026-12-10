@@ -62,3 +62,19 @@ so word learning has to come from audio–vision association.
 ## D-008 — Lock-step stepping in both run modes
 The world advances exactly `dt` per action. Life mode paces the loop to the
 wall clock; childhood mode runs unpaced. Reproducible from a seed in both.
+
+## D-009 — An innate cry
+The brief's reflex list has no cry, but the caregiver answers vocalisation, and
+newborns cry when distressed. `brainstem.reflexes.cry` vocalises "ma" with a
+probability that rises with the worst homeostatic drive above 0.55. It is
+toggleable and inhibited like the other reflexes.
+
+## D-010 — Homeostatic reward has a difference term and a level term
+`r = scale·(D_{t-1} − D_t) − level·D_t·dt`, with `D` the weighted squared
+excess of each homeostatic drive over its set point. The difference term alone
+is equivalent to potential-based shaping and gives a weak, delayed signal; the
+level term makes sustained deprivation costly. Because the level term is
+negative, death would end the costs and look attractive, so death gives a
+terminal reward equal to maximal deviation held forever:
+`−level·D_max·dt/(1−γ)`. This is the one place where death is valued, and it
+is a statement about the drives, not a task reward.

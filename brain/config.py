@@ -78,6 +78,7 @@ class ReflexToggles(_M):
     orienting: bool = True
     novelty: bool = True
     babbling: bool = True
+    cry: bool = True
     sleep_need: bool = True
 
 
@@ -106,7 +107,8 @@ class DrivesCfg(_M):
     w_temperature: float = 0.8
     w_pain: float = 2.0
     w_social: float = 0.4
-    reward_scale: float = 50.0
+    reward_scale: float = 50.0  # weight of the drive-reduction (difference) term
+    level_weight: float = 0.5  # weight of the per-second deviation level term
     # hormone time constants (world seconds)
     arousal_tau: float = 8.0
     stress_tau: float = 120.0
