@@ -241,3 +241,32 @@ Report: `docs/reports/phase4.md`. Decisions D-037 … D-044.
   to vocalise on nearly every step instead. **Learning did not improve reach-and-grasp.**
 - Budget: 1.3 M parameters (acceptance config), ≤ 6.8 M for the default-size infant; VRAM not measured.
   The infant ablation table was not run.
+
+## Upgrade Phase 4 fixes (done; not yet run in a life)
+Decision D-045. Babbling is exploration noise around the policy's action instead of replacing it; Moro
+habituates; at the user's request the reach-and-grasp gate must also beat the reflexes-only controller by 0.1
+(immutable core, `make immutable`). No life has run since: the Phase 6 run is the test.
+
+## Upgrade Phase 5 — indicator mechanisms (done; measured only in short checks)
+Report: `docs/reports/phase5.md`. Checklist: `docs/indicators.md`. Decisions D-046 … D-049.
+- `brain/meta.py`: attention schema (predicts the workspace's attention, describes it in text and biases it),
+  metacognition (confidence with ECE, Brier and AUROC; low confidence raises exploration and, through an
+  innate brainstem coupling, calls the caregiver), reality monitoring (perceived / recalled / imagined, with a
+  confusion matrix), a self token in the workspace that predicts its own drives, an efference-copy agency model
+  with a world `push` command, and an ignition monitor that logs each crossing with its trigger token.
+  Every one has a switch, metrics, a dashboard panel, tests (`tests/test_phase5.py`) and an ablation.
+- With all of them off a life is bit-identical to the Phase 4 code; meta heads add 0.18–0.25 M parameters.
+- Six indicator benchmarks and a self-report checker that tests every report against the logged state (both in
+  the immutable core). The indicator checklist (15 properties from Butlin et al. 2023) is scored by fixed rules,
+  rewritten at every checkpoint and shown on the dashboard. Default build: 3 implemented, 11 partial, 1 missing.
+- **Measured:** only in short checks (≤ 1200 steps on `configs/cpu.yaml`). Metacognition and ignition
+  passed, agency passed in one of two, reality monitoring passed in one of two; the attention schema did not
+  beat a constant guess at top-1, the self token did not beat "no change", self-report scored 0. None of this
+  says anything about experience.
+
+## Upgrade Phase 6 — evaluation and the long run (tooling done; the run is the user's, on Colab)
+Decision D-050. The benchmark suite runs the indicator benchmarks; `evals/ablate.py` covers every Phase 5
+module (8 variants) and the infant senses and priors, resumes from Drive and writes a comparison table;
+`evals/long_run.py` writes `docs/reports/long_run.md` with plots and a rule-based assessment;
+`configs/infant_gpu.yaml` and notebook sections 7–10 run the ≥ 200k-step life, evaluation, ablations and report.
+**No long run has been done**, at the user's request; `docs/reports/long_run.md` is a placeholder.

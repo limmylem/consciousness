@@ -1,6 +1,7 @@
 # MIND — current status
 
-Last updated: 2026-12-11, after Phase 4 of the upgrade (the human body, Stage B).
+Last updated: 2026-12-11, after Phase 5 (indicator mechanisms) and the Phase 6 tooling of the upgrade.
+The Phase 6 long run has not been run yet: the user runs it on Colab (`notebooks/run_mind.ipynb`, sections 7–10).
 Keep this file current; it is the map of what exists, what is stubbed and how the parts connect.
 
 MIND is a developmental learning agent with simulated drives. Nothing here claims that it is
@@ -22,8 +23,11 @@ brain.env.Env ── InProcessEnv (same process; default, used by tests and chil
    ▼
 brain.runtime.Life.tick()  one brain, B bodies
    ├ brainstem.propose / blend         innate reflexes, per-reflex inhibition β
-   ├ agent.act  (learner.LearningAgent) encoders → workspace (slot attention) → RSSM posterior,
-   │                                    retrieval, actor sample, inner voice, vision-quality gate
+   ├ agent.act  (learner.LearningAgent) encoders (+ self token) → workspace (slot attention, attention-
+   │                                    schema bias) → RSSM posterior, retrieval, actor sample, inner voice,
+   │                                    vision-quality gate; meta heads: confidence, reality tag, agency
+   │                                    error; ignition monitor (measurement only)
+   ├ brainstem.call_when_unsure        long low confidence → "ma" (innate coupling, D-047)
    ├ env.step_all                      every body's world advances dt = 0.25 world-s
    ├ drives.update                     drives, hormone-like signals, homeostatic reward
    ├ agent.observe / agent.train       replay write, world-model + actor-critic updates, dreams
@@ -61,7 +65,9 @@ python -m brain.cli life --steps 2000        # real-time life with the dashboard
 python -m brain.cli childhood --config configs/cpu.yaml --steps 20000   # headless, 4 bodies
 python -m brain.cli childhood --config configs/infant.yaml --steps 50000 # the Stage B infant body
 python -m evals.ablate --config configs/infant.yaml --steps 20000        # infant sense/prior ablations
-python -m evals.run --run <run-id>           # benchmark suite on a life
+python -m evals.run --run <run-id>           # benchmark suite + Phase 5 indicator benchmarks on a life
+python -m evals.indicators --run <run-id>    # indicator checklist → runs/<id>/indicators.md (make indicators)
+python -m evals.long_run --run <run-id> --bench <json> --ablations <json>   # docs/reports/long_run.md
 python -m evals.ablate --steps 20000         # ablation table
 make world-server                            # simworld over the websocket bridge (port 8770)
 ```
@@ -97,27 +103,32 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 | Curriculum | done | benchmark-gated, gates are untuned guesses |
 | Grounded words, inner voice, self-model | done (unmeasured) | M12 |
 | Experiment loop + approval + immutable core | done | M13 |
-| Dashboard | done; brightness, slot similarity, reflex competence panels added in Phase 1 | |
-| Benchmarks and ablations | done | never run on a long life yet |
+| Dashboard | done; brightness, slot similarity, reflex competence panels added in Phase 1; Phase 5 panels and the indicator checklist added | observatory views are in the observatory's own page (Phase 3) |
+| Benchmarks and ablations | done; Phase 5 indicator benchmarks and meta ablations added | never run on a long life yet; the Phase 6 notebook runs them |
 | Colab notebook, Drive checkpoints, resume test | done (Phase 2); notebook untested on Colab | kill/resume tests: SIGTERM loses nothing, SIGKILL loses ≤ the interval |
 | Childhood mode parallel worlds | done (Phase 2) | `world.parallel: process` (default serial, see D-031); time multiplier honoured; steps/s, ETA, GPU, RAM in the compute panel |
 | Observatory (god view, replay, event feed) | done (Phase 3) | separate process, replica renderer (D-033), one-way queue (D-034), timeline with cap and bookmarks, fork from retained checkpoints (D-035), events, narrator, notifications, delayed spectator (D-036). Not yet used on Colab |
 | Human body, Stage B (infant) | done (Phase 4) | `simworld/infant.py`, `configs/infant.yaml`; stereo foveated eyes with eyelids, binaural ears, 16 touch zones with pain and temperature, vestibular, joint sense, interoception linked to drives, five-finger hands through 3 synergies per hand, voice with breath cost, falls that heal. Kinematic physics (D-038). Every sense has a switch (`world.body.senses`) |
 | Infant priors | done (Phase 4) | rooting, suck, palmar grasp, Moro, pain withdrawal, orienting, novelty, babbling, cry; stepping stub (D-042) |
 | Stage gating, Stage C | done (Phase 4); C is simple | reach-and-grasp gate every 25k steps unlocks C: roll and CPG crawl modulated by the policy (D-043, D-044). Stages D and E are TODO |
-| Consciousness-science indicators | missing | Phase 5. The workspace, self-model and inner voice exist but none is scored |
-| Long run report | missing | Phase 6. No life has been trained long enough to say what it learned |
+| Indicator mechanisms (Phase 5) | done; unmeasured in a long life | `brain/meta.py`: attention schema (predicts and biases attention), metacognition (confidence, calibration, acts on uncertainty), reality monitoring, self token, agency forward model, ignition monitor. Each has a switch, metrics, a dashboard panel, tests and an ablation (D-046 … D-049) |
+| Indicator benchmarks, self-report harness, checklist | done | `evals/indicator_benchmarks.py`, `evals/self_report.py` (immutable core), `evals/indicators.py`, `docs/indicators.md`; rewritten at every checkpoint, dashboard panel. Default build: 3 implemented, 11 partial, 1 missing (HOT-4); a score is never evidence of consciousness |
+| Long run report (Phase 6) | tooling done; **not run** | `configs/infant_gpu.yaml`, notebook sections 7–10, `evals/long_run.py` (D-050). The user runs the ≥ 200k-step life, the evaluation and the ablations on Colab; `docs/reports/long_run.md` is a placeholder until then |
 
 ## Known problems
 
 * **Learning has not been shown to beat reflexes alone.** No long life exists yet.
-* **Infant body: the policy never acts on the body.** Babbling's β stays at 1 and babbling covers every
-  continuous dimension, so the blend executes pure babbling; the policy only controls the voice, and it
-  learned to vocalise on nearly every step. Reach-and-grasp therefore measures the reflexes: in the 50k
-  life the agent equals a reflex-only newborn on every seed (pooled 0.28 vs random 0.18, below the 0.15
-  margin). The life's gate passed at 50k on a favourable seed and unlocked Stage C; it cannot tell
-  reflexes from learning. Fixes proposed in docs/reports/phase4.md, not applied.
-* Infant Moro has no habituation and fires 18–43 % of the time near the talking caregiver.
+* **Infant body: in the Phase 4 life the policy never acted on the body** (babbling at β = 1 replaced it), and
+  reach-and-grasp equalled a reflex-only newborn. Fixed in code by D-045 (babbling is noise around the
+  policy's action; the gate must beat reflexes-only; Moro habituates), **but no life has run since**: whether
+  the policy now learns to reach is the main open question for the Phase 6 run.
+* **Phase 5 mechanisms are unmeasured in a trained brain.** Short checks (800–1200 steps on `cpu.yaml`):
+  metacognition and ignition passed; agency passed in one of two; the attention schema's KL beat a constant
+  predictor but its top-1 gain stayed ~0 (fails); the self token was no better than "no change"; self-report
+  scored 0. A newborn infant brain fails all six, as expected. Ignition bimodality can come from softmax
+  saturation alone. See docs/reports/phase5.md.
+* A pre-Phase-5 checkpoint loads, but benchmarking it needs the meta modules switched off (the immutable
+  `load_weights` expects every current module, D-049).
 * Infant renderer: only the infant's hands of its own body are drawn, a lying infant sees sky, head pitch
   is a shear. Heartbeat phase aliases at dt = 0.25 s. Binaural cues cannot tell front from back. No contact
   physics (D-038). The infant ablation table has not been run. `run.max_steps` counts per process.
@@ -162,6 +173,21 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 * Compute panel: steps/s, body-steps/s, world speed, ETA to `run.target_steps`, GPU memory, RAM,
   checkpoint and mirror status. The dashboard's "Checkpoint now" no longer races the life loop.
 * `notebooks/run_mind.ipynb` (D-032).
+
+## Phase 5 and 6 changes (summary; details in docs/reports/phase5.md and docs/indicators.md)
+
+* After Phase 4 (D-045): additive babbling, Moro habituation, the stage gate must beat reflexes-only.
+* `brain/meta.py` with five learned heads and an ignition monitor, own optimiser and seed (D-046); with all
+  of them off a life is bit-identical to Phase 4. The self token is a workspace token; the attention schema
+  biases the workspace (`control_gain`).
+* Innate call-when-unsure coupling in the brainstem (D-047). World `push` command (Stage A and infant).
+* Six indicator benchmarks and a self-report checker in the immutable core; the indicator checklist with
+  fixed scoring rules (D-048), regenerated at every checkpoint and shown on the dashboard.
+* Dashboard panels: attention schema (predicted vs actual, text), metacognition (confidence, calibration),
+  reality monitoring (confusion), self token and agency, ignition (share, events), indicator checklist.
+* `evals/ablate.py` adds eight meta ablations to both tables, resumes from Drive, uses the same evaluation
+  as the long run. `evals/long_run.py` writes the report with plots and a rule-based assessment (D-050).
+* `configs/infant_gpu.yaml`, `run.stop_at_step`, notebook sections 7–10.
 
 ## Phase 4 changes (summary; details in docs/reports/phase4.md)
 

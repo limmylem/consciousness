@@ -3,7 +3,7 @@ PY := $(VENV)/bin/python
 CONFIG ?= configs/default.yaml
 RUN ?= latest
 
-.PHONY: setup test test-all lint life childhood speed obs-speed bench ablate kill world-server immutable verify-core propose experiment approve
+.PHONY: setup test test-all lint life childhood speed obs-speed bench indicators long-run-report ablate kill world-server immutable verify-core propose experiment approve
 
 setup:
 	python3 -m venv $(VENV)
@@ -38,6 +38,14 @@ bench:
 
 ablate:
 	$(PY) -m evals.ablate --config $(CONFIG)
+
+# indicator checklist for a life (runs/<id>/indicators.md); DOC=1 regenerates docs/indicators.md instead
+indicators:
+	$(if $(DOC),$(PY) -m evals.indicators --doc,$(PY) -m evals.indicators --config $(CONFIG) --run $(RUN))
+
+# docs/reports/long_run.md from a life (+ optional BENCH=<json> ABL=<json> from evals.run --out / evals.ablate)
+long-run-report:
+	$(PY) -m evals.long_run --config $(CONFIG) --run $(RUN) $(if $(BENCH),--bench $(BENCH)) $(if $(ABL),--ablations $(ABL))
 
 kill:
 	$(PY) -m brain.cli kill --run $(RUN)

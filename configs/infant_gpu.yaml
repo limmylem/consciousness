@@ -1,0 +1,21 @@
+# Stage B/C infant body with the default (GPU-size) brain, for a Colab T4 (Phase 6 long run).
+# Same body as configs/infant.yaml; model sizes from configs/default.yaml. Replay is numpy in CPU RAM:
+# 100k steps of the infant's 4-view 32x32 vision fit in Colab's 12.7 GB system RAM (see docs/reports/phase4.md).
+run:
+  dashboard: false
+  n_worlds: 4
+  checkpoint_every_min: 10
+world:
+  image_size: 32
+  parallel: process
+  body:
+    name: infant
+workspace:
+  n_slots: 6
+train:
+  batch: 16
+  seq_len: 32
+  train_every: 8
+  warmup_steps: 2000
+brainstem:
+  inhibition_eval_every: 100

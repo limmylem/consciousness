@@ -25,6 +25,7 @@ class RunCfg(_M):
     # world-seconds per wall-second target; <=0 = unlimited; None = per mode (life 1.0, childhood unlimited)
     time_multiplier: float | None = None
     max_steps: int | None = None  # stop after this many env steps (None = forever)
+    stop_at_step: int | None = None  # stop when the life's own step count reaches this (survives resumes)
     checkpoint_every_min: float = 5.0
     keep_checkpoints: int = 5  # newest regular checkpoints kept (milestones are kept forever)
     milestone_every_steps: int | None = 50_000  # also a milestone on every curriculum advance
@@ -441,6 +442,81 @@ class ObservatoryCfg(_M):
     bedtime_phase: tuple[float, float] = (0.72, 0.80)  # falling asleep in this day-phase window = before dark
 
 
+class AttentionSchemaCfg(_M):
+    """Attention schema (Phase 5): a model of the workspace's own attention that also steers it."""
+
+    enabled: bool = True
+    control_gain: float = 0.5  # weight of log(predicted attention) added to the workspace bias (0 = describe only)
+    hidden: int = 128
+
+
+class MetacogCfg(_M):
+    """Metacognition (Phase 5): confidence that the next observation will be predicted well."""
+
+    enabled: bool = True
+    hidden: int = 128
+    median_rate: float = 0.01  # step size of the running-median tracker of surprise (KL)
+    calib_window: int = 4000  # (confidence, outcome) pairs kept for the calibration metric
+    calib_bins: int = 10
+    act_on_uncertainty: bool = True  # low confidence raises exploration noise (information seeking)
+    explore_gain: float = 0.5  # exploration x (1 + explore_gain x (1 - confidence))
+    call_caregiver: bool = True  # innate coupling in brainstem.py: long low confidence -> call "ma"
+    call_below: float = 0.25  # confidence below this ...
+    call_after_steps: int = 20  # ... for this many steps in a row ...
+    call_cooldown_s: float = 30.0  # ... and no call in the last this many world seconds
+
+
+class RealityCfg(_M):
+    """Reality monitoring (Phase 5): is this content perceived now, recalled, or imagined?"""
+
+    enabled: bool = True
+    hidden: int = 128
+    imagine_steps: int = 4  # imagined states are rolled forward this many steps from a perceived one
+    samples: int = 64  # states per source per update
+
+
+class SelfRepCfg(_M):
+    """Higher-order self-representation (Phase 5): a 'self' token in the workspace built from the
+    agent's own drives, mood and current dominant need, trained to predict how they change."""
+
+    enabled: bool = True
+    hidden: int = 64
+    salience: float = 0.5  # fixed salience of the self token
+    predict_weight: float = 1.0  # weight of the next-drives prediction loss
+
+
+class AgencyCfg(_M):
+    """Agency (Phase 5): an efference-copy forward model of the body's own movement."""
+
+    enabled: bool = True
+    hidden: int = 128
+    err_scale: float = 0.05  # agency signal = exp(-error / err_scale)
+
+
+class IgnitionCfg(_M):
+    """Ignition monitor (Phase 5, measurement only): all-or-nothing workspace broadcast."""
+
+    enabled: bool = True
+    window: int = 2000  # steps of history for the bimodality and steepness statistics
+    threshold: float = 0.5  # broadcast share of one token that counts as ignited
+    min_gap_steps: int = 20  # at most one ignition event per body in this many steps
+    log_events: bool = True
+
+
+class MetaCfg(_M):
+    """Phase 5 modules (see docs/indicators.md). They measure and use mechanisms that theories of
+    consciousness discuss; they are indicators, never evidence that the agent is conscious."""
+
+    lr: float = 3e-4
+    attention_schema: AttentionSchemaCfg = Field(default_factory=AttentionSchemaCfg)
+    metacog: MetacogCfg = Field(default_factory=MetacogCfg)
+    reality: RealityCfg = Field(default_factory=RealityCfg)
+    selfrep: SelfRepCfg = Field(default_factory=SelfRepCfg)
+    agency: AgencyCfg = Field(default_factory=AgencyCfg)
+    ignition: IgnitionCfg = Field(default_factory=IgnitionCfg)
+    indicators_every_checkpoint: bool = True  # regenerate runs/<id>/indicators.{json,md} at each checkpoint
+
+
 class Config(_M):
     run: RunCfg = Field(default_factory=RunCfg)
     world: WorldCfg = Field(default_factory=WorldCfg)
@@ -463,6 +539,7 @@ class Config(_M):
     selfmodel: SelfModelCfg = Field(default_factory=SelfModelCfg)
     adapter: AdapterCfg = Field(default_factory=AdapterCfg)
     observatory: ObservatoryCfg = Field(default_factory=ObservatoryCfg)
+    meta: MetaCfg = Field(default_factory=MetaCfg)
 
 
 def _deep_update(base: dict, upd: dict) -> dict:

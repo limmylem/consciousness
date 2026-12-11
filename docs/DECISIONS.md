@@ -446,3 +446,100 @@ now also runs the reflexes-only controller, and a pass needs agent − reflexes_
 (0.1) besides agent − random ≥ 0.15 with p < 0.05 (`configs/benchmarks.yaml`, `evals/body_benchmarks.py`,
 immutable core, checksums re-recorded with `make immutable`). None of this has been run in a long life
 yet: the user will rerun on Colab.
+
+## D-046 — Phase 5 indicator mechanisms: one file, own optimiser, own random stream
+The Phase 5 mechanisms (attention schema, metacognition, reality monitoring, self token, agency model) are
+small heads in `brain/meta.py` (`MetaNets`, a `ModuleDict` holding only the enabled ones), each with a switch
+under `meta:`. They are trained by their own Adam (`opt_meta`, `meta.lr`), and their weights are built under
+`torch.random.fork_rng` with seed `run.seed + 11`, so switching them on or off leaves every other module's
+initial weights and the shared random streams untouched. The reality monitor draws its training samples
+from its own generator for the same reason. Checked: with every meta module off (ignition on or off), a
+200-step `configs/cpu.yaml` life hashes bit-identical to the Phase 4 code (fcebde1); with them on it
+differs, as it should (the self token and the schema's bias change attention, and the meta loss shares
+the backward pass). The meta losses share one backward pass with the world-model loss, but both the
+inputs and the targets they read (states, attention, KL, drives, the body sense) are detached, so they do
+not train the world model; the reverse does happen for the self token, which is a workspace token and so is
+also trained by the world-model loss. With no
+workspace (`workspace.enabled: false`) the self token and the attention schema are switched off.
+Parameters with every meta head on (all modules, the slow critic copy included): default 7.09 M (meta 0.23 M),
+`configs/infant_gpu.yaml` 5.93 M (meta 0.25 M), `configs/infant.yaml` 1.52 M (meta 0.18 M); the 50 M budget holds.
+
+What each one learns:
+- **Attention schema**: from the prior state (before this step's senses) and the drives, predict the
+  workspace's mean attention over tokens (KL to the actual attention); `control_gain · log_softmax(pred)`
+  (detached) is added to the attention bias, so it also steers. `control_gain: 0` = describe only.
+- **Metacognition**: P(this step's KL between prior and posterior < its running median). The target
+  is defined by the module itself, so calibration means "knows how predictable this moment is", nothing
+  more. Low confidence scales exploration noise by `1 + explore_gain·(1 − conf)`.
+- **Reality monitoring**: a classifier over (state, current senses' embedding) with labels the code
+  provides: the posterior of this step (perception), a recalled state (the episodic index's nearest key,
+  else a state from another sequence) or a prior rolled forward `imagine_steps` without senses
+  (imagination). The current senses are always the real ones, so a recalled or imagined state must be
+  told apart by its mismatch with them.
+- **Self token**: an extra workspace token from drives, mood and a one-hot of the dominant homeostatic
+  need, with its own salience (`selfrep.salience`), trained to predict the next drives (persistence plus a
+  zero-initialised delta, so it starts as "no change" and is compared with that baseline).
+- **Agency**: an efference-copy forward model: (body sense, action sent) → change in the body sense. The world gains
+  a `push` command (Stage A velocity, infant joint offsets) that moves the body without an action, which
+  the benchmark uses to test whether the error tells "pushed" from "moved myself".
+- **Ignition** is measurement only (no parameters, no randomness): the winner token's broadcast share per
+  step; an event is logged when it crosses `threshold` upward (at most once per `min_gap_steps`), with the
+  trigger token. Bimodality (Sarle) and the largest step between salience quantile bins summarise whether
+  broadcast is all-or-nothing. A bimodal share can come from softmax saturation alone.
+
+## D-047 — Acting on uncertainty is an innate coupling
+Calling the caregiver when unsure is not learned: `brainstem.call_when_unsure` vocalises "ma" (token 4)
+after `call_after_steps` consecutive steps with confidence below `call_below`, at most every
+`call_cooldown_s`, and only when the policy chose no vocal token itself. It is a documented reflex like the
+others (CLAUDE.md: innate knowledge only via the brainstem), switched by `meta.metacog.call_caregiver`. The
+learned part is the confidence it reads. Ablation `no_uncertainty_action` turns off both the call and the
+exploration scaling.
+
+## D-048 — Indicator scoring and the new evaluators
+`evals/indicators.py` scores 15 properties from Butlin et al. (2023) (RPT, GWT, HOT, AST, PP, AE, plus a
+MIND-specific HOT-self row) as **missing** (a required switch off, or nothing built), **partial** (the
+mechanism only approximates the property, or a benchmark backing it has not run or not passed) or
+**implemented** (built, on, and every listed benchmark passed on this life; AE-1 needs any one of its
+benchmarks). The rules are fixed in code so a score cannot be nudged by hand; the "why" column says which
+rule applied. A life rewrites `runs/<id>/indicators.{json,md}` at every checkpoint; the dashboard shows it.
+The six indicator benchmarks (`evals/indicator_benchmarks.py`) and the self-report checker
+(`evals/self_report.py`) are evaluators, so they joined the immutable core with their thresholds
+(`indicators:` in `configs/benchmarks.yaml`); checksums re-recorded with `make immutable`. Thresholds were set
+before any long run: agency AUROC ≥ 0.75 (pushed vs the agent's own largest quarter of moves, so "big
+movement" alone does not pass; a size-only baseline is reported next to it), metacognition AUROC ≥ 0.6,
+reality accuracy ≥ 0.6 (chance 0.33), attention-schema top-1 gain over a constant predictor ≥ 0.05,
+ignition bimodality ≥ 0.555 and steepness ≥ 0.3, self-report accuracy gain over the majority class ≥ 0.05
+with a permutation p < 0.05.
+
+Self-report: MIND's only symbols are its 12 babbled syllables (outward or inner voice). The harness fits a
+token → state decoder on the first half of a recording and checks **every** report in the second half
+against the logged state (dominant need, confidence, attended token); the null shuffles the test reports
+against the states. Its policy sees its drives directly, so tokens that track drives are expected and are
+not introspection. The harness never takes a report at face value.
+
+## D-049 — Small changes made along the way
+- `LearningAgent.train()` merges its metrics into `last_metrics` instead of replacing them, so a step that
+  only dreams no longer drops the world-model metrics from the log (found by `test_language_self`).
+- The dashboard turns NaN and ±inf into `null` before sending JSON (a fresh calibration window is NaN).
+- `run.stop_at_step`: a life stops (with a final checkpoint) when its global step reaches this number,
+  unlike `run.max_steps`, which counts per process. The notebook uses it for the long run.
+- `--run latest` works for `evals.run`, `evals.indicators` and `evals.long_run` (`checkpoint.resolve_run`);
+  `make bench` defaulted to `latest` but `evals.run` did not understand it.
+- `MODULE_NAMES` is derived from the modules that exist, so a checkpoint with or without the meta heads
+  loads; an old checkpoint loads into a meta-enabled brain with fresh meta heads. The immutable
+  `evals/benchmarks.load_weights` still expects every current module in the checkpoint, so benchmarking a
+  pre-Phase-5 life needs the meta modules switched off (`--set meta.<x>.enabled=false`).
+
+## D-050 — Phase 6: the long run is run by the user, the report is generated
+At the user's request no long life was run here. The tooling makes one on Colab reproducible:
+`configs/infant_gpu.yaml` (infant body, default-size brain with 6 slots, 4 worlds in processes; 5.93 M
+parameters, replay ~1.4 GiB in CPU RAM), notebook sections 7–10 (wait, evaluate, ablate, report), and
+`evals/long_run.py`, which writes `docs/reports/long_run.md` and `long_run/curves.png` from the life's log,
+the benchmark JSON and the ablation table. Its "assessment" is produced by fixed rules (first vs last 10 %
+of each curve; benchmark pass/fail; reach-and-grasp against the reflexes-only controller; the attention
+schema against a constant predictor; the agency model against shuffled actions; the self token against
+"no change"; ablation differences above 0.05 in any benchmark score), so it cannot be written to flatter
+the run. A human should add notes below it. Ablations are trained for the same budget (`ABL_STEPS`, 20k by
+default) from newborn brains, so they compare with each other and with the `full` variant, not with the
+long run. `evals/ablate.py` resumes a variant from its checkpoint or the Drive mirror, and skips one that
+already has `ablation_result.json`.

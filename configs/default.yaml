@@ -9,6 +9,7 @@ run:
   n_worlds: 1
   time_multiplier: null  # world-s per wall-s; null = per mode (life 1.0, childhood unlimited); <=0 unlimited
   max_steps: null
+  stop_at_step: null  # stop when the life reaches this step (counts across resumes; the long run uses 200000)
   checkpoint_every_min: 5.0
   keep_checkpoints: 5  # newest regular checkpoints kept; milestones are never pruned
   milestone_every_steps: 50000  # plus a milestone on every curriculum advance
@@ -328,3 +329,43 @@ observatory:  # read-only window into a life; its own process and port (Phase 3)
   gpu_mem_frac: 0.9
   ram_avail_frac: 0.1
   bedtime_phase: [0.72, 0.80]
+
+meta:  # Phase 5: indicator mechanisms (measured, never proof of consciousness; docs/indicators.md)
+  lr: 0.0003
+  attention_schema:  # predicts the workspace's own attention, describes it, and biases it
+    enabled: true
+    control_gain: 0.5  # 0 = describe only, no control
+    hidden: 128
+  metacog:  # confidence that the next observation will be predicted well, with calibration
+    enabled: true
+    hidden: 128
+    median_rate: 0.01
+    calib_window: 4000
+    calib_bins: 10
+    act_on_uncertainty: true  # low confidence -> more exploration noise
+    explore_gain: 0.5
+    call_caregiver: true  # innate coupling (brainstem.py): long low confidence -> call "ma"
+    call_below: 0.25
+    call_after_steps: 20
+    call_cooldown_s: 30.0
+  reality:  # source tag: perceived now / recalled / imagined
+    enabled: true
+    hidden: 128
+    imagine_steps: 4
+    samples: 64
+  selfrep:  # 'self' workspace token from drives, mood and dominant need
+    enabled: true
+    hidden: 64
+    salience: 0.5
+    predict_weight: 1.0
+  agency:  # efference-copy forward model of the body's own movement
+    enabled: true
+    hidden: 128
+    err_scale: 0.05
+  ignition:  # measurement only: all-or-nothing broadcast
+    enabled: true
+    window: 2000
+    threshold: 0.5
+    min_gap_steps: 20
+    log_events: true
+  indicators_every_checkpoint: true

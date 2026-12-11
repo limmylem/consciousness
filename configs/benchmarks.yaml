@@ -16,3 +16,13 @@ language_grounding: {pass_score: 0.5, look_steps: 12}  # word-to-view probe; cha
 # margin with a one-sided z-test p < alpha. Passing unlocks Stage C (brain/stages.py).
 # learning_margin (D-045): the agent must also beat a reflex-only newborn brain by this much
 reach_and_grasp: {episodes: 40, steps: 40, hold_steps: 4, margin: 0.15, alpha: 0.05, learning_margin: 0.1}
+# Phase 5 indicator benchmarks (evals/indicator_benchmarks.py). A pass means a mechanism does what it was
+# built to do: an indicator in the sense of Butlin et al. (2023), never evidence of consciousness.
+indicators:
+  record_steps: 600       # one recorded evaluation life per seed, shared by the record benchmarks
+  agency: {steps: 400, push_p: 0.1, push_mps: 1.0, push_rad: 0.3, pass_score: 0.75}  # AUROC pushed vs own big moves
+  metacognition: {pass_score: 0.6}         # AUROC of confidence for "surprise below median"; chance 0.5
+  reality_monitoring: {pass_score: 0.6}    # 3-way source accuracy; chance 0.33
+  attention_schema: {pass_score: 0.05}     # top-1 accuracy gain over always naming the commonest winner
+  ignition: {pass_score: 0.555, min_steepness: 0.3}  # bimodality coefficient (5/9) and a step-like response
+  self_report: {pass_score: 0.05, alpha: 0.05, n_perm: 200}  # accuracy gain over majority, permutation p

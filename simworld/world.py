@@ -677,6 +677,11 @@ class World:
         if name == "set_time":
             self.t = float(args["t"])
             return {}
+        if name == "push":  # agency tests: an external shove (world-frame velocity change, m/s; optional spin)
+            self.vel = self.vel + np.asarray(args.get("dv", (0.0, 0.0)), float)
+            if "dheading" in args:
+                self.heading = float((self.heading + float(args["dheading"]) + np.pi) % (2 * np.pi) - np.pi)
+            return {"vel": self.vel.tolist()}
         if name == "caregiver":
             return self._caregiver_command(args)
         raise ValueError(f"unknown command {name!r}")

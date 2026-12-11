@@ -130,6 +130,7 @@ async function tickFast() {
     $("pred").src = "/api/prediction.png?" + Date.now();
     gauges(s.drives || {});
     heat(s.agent);
+    metaPanels(s.agent);
     const dbg = s.debug || {};
     $("clock").textContent = `run ${s.run_id} · step ${s.step} · world ${fmt(s.world_t?.[0], 0)} s · day phase ${fmt(dbg.day_phase)} · ${s.paused ? "PAUSED" : s.mode}`;
     const comp = s.competence || {}, nev = s.competence_evals || {};
@@ -163,6 +164,15 @@ async function tickSlow() {
     const p = m["governor/pressure"] || [];
     $("compute-gov").textContent = `governor pressure ${fmt(p.length ? p[p.length - 1][2] : 0)} (share of update requests denied by the budget)`;
     sparkGroup($("compute-sparks"), COMPUTE, m);
+    const pm = await get("/api/metrics?names=" + encodeURIComponent([...AST, ...META, ...REAL, ...AGENCY, ...IGN].join(",")));
+    sparkGroup($("ast-sparks"), AST, pm);
+    sparkGroup($("meta-sparks"), META, pm);
+    sparkGroup($("reality-sparks"), REAL, pm);
+    sparkGroup($("agency-sparks"), AGENCY, pm);
+    sparkGroup($("ign-sparks"), IGN, pm);
+    const ev = await get("/api/events?type=ignition&limit=8");
+    table($("ign-events"), ev.map((e) => ({ step: e.step, ...(typeof e.data === "string" ? JSON.parse(e.data) : e.data || {}) })),
+      [["step", "step", 0], ["body", "body", 0], ["trigger", "trigger"], ["share", "share", 2], ["salience", "salience", 2]]);
     table($("sleeps"), await get("/api/table/sleeps?limit=8"), [["body", "body", 0], ["start_world_t", "start", 0], ["end_world_t", "end", 0], ["updates", "updates", 0], ["wm_loss_before", "WM loss before", 2], ["wm_loss_after", "after", 2], ["dreams", "dreams", 0]]);
     table($("bench"), await get("/api/table/benchmarks?limit=12"), [["name", "benchmark"], ["variant", "variant"], ["score", "score", 3], ["passed", "pass", 0]]);
     drawConcepts(await get("/api/concepts"));
@@ -179,6 +189,51 @@ async function tickSlow() {
     eps.forEach((e) => { const d = JSON.parse(e.data || "{}"); e.what = Object.entries(d.events || {}).map(([k, n]) => `${k}×${n}`).join(" ") || "–"; e.hunger = d.mean_drives?.hunger; e.mood = d.mean_drives?.mood; });
     table($("episodes"), eps, [["body", "body", 0], ["life", "life", 0], ["kind", "kind"], ["start_world_t", "from (world s)", 0], ["end_world_t", "to", 0], ["ended_by", "ended by"], ["hunger", "mean hunger", 2], ["mood", "mean mood", 2], ["what", "what happened"]]);
   } catch (e) { /* life not ready */ }
+}
+
+// ---- Phase 5 panels (indicators, never evidence of consciousness)
+const AST = ["ast/top1_acc", "ast/kl", "ast/kl_constant"];
+const META = ["agent/meta_conf", "meta/ece", "meta/auroc"];
+const REAL = ["reality/acc", "reality/imagination_as_perception", "reality/memory_as_perception"];
+const AGENCY = ["agent/agency", "agency/err", "agency/err_shuffled_action", "self/drive_pred_err", "self/drive_persist_err"];
+const IGN = ["agent/ign_share", "ign/bimodality", "ign/steepness"];
+const SOURCES = ["perception", "memory", "imagination"];
+
+function metaPanels(agent) {
+  const m = (agent && agent.meta) || {}, mm = m.metrics || {};
+  const toks = (agent && agent.tokens) || [];
+  if (m.ast_pred && agent.attention) {
+    const act = toks.map((_, j) => agent.attention.reduce((a, row) => a + row[j], 0) / agent.attention.length);
+    const cell = (v, t) => `<td title="${t}: ${fmt(v, 3)}" style="background:${mix(css("--seq-0"), css("--seq-1"), Math.min(1, v * 2))}"></td>`;
+    $("ast").innerHTML = `<div class="sub">${m.ast_text ?? ""}</div><table class="heat"><tr><th></th>` + toks.map((t) => `<th style="writing-mode:vertical-rl;font-size:10px">${t}</th>`).join("") +
+      "</tr><tr><th>predicted</th>" + m.ast_pred.map((v, j) => cell(v, toks[j])).join("") + "</tr><tr><th>actual</th>" + act.map((v, j) => cell(v, toks[j])).join("") + "</tr></table>";
+  } else $("ast").innerHTML = '<span class="sub">attention schema off (meta.attention_schema) or not running yet</span>';
+  $("metacog").innerHTML = m.confidence === undefined ? '<span class="sub">metacognition off (meta.metacog)</span>' :
+    `<div class="gauge"><span>confidence</span><div class="bar"><div style="width:${Math.round(m.confidence * 100)}%"></div></div><span class="num">${fmt(m.confidence)}</span></div>` +
+    `<div class="sub">ECE ${fmt(mm["meta/ece"], 3)} · Brier ${fmt(mm["meta/brier"], 3)} · AUROC ${fmt(mm["meta/auroc"], 3)} · mean confidence ${fmt(mm["meta/conf_mean"])} vs hit rate ${fmt(mm["meta/hit_rate"])} · n ${fmt(mm["meta/n"], 0)}</div>`;
+  if (m.reality) {
+    let t = "<table><tr><th>true \\ tag</th>" + SOURCES.map((s) => `<th>${s}</th>`).join("") + "</tr>";
+    for (const a of SOURCES) t += `<tr><th>${a}</th>` + SOURCES.map((b) => `<td>${fmt(mm[`reality/${a}_as_${b}`])}</td>`).join("") + "</tr>";
+    $("reality").innerHTML = `<div class="sub">now: P(perceived) ${fmt(m.reality.now_percept)} · recalled memory: P(memory) ${fmt(m.reality.recall_memory)} · accuracy ${fmt(mm["reality/acc"])} (chance 0.33)</div>` + t + "</table>";
+  } else $("reality").innerHTML = '<span class="sub">reality monitoring off (meta.reality)</span>';
+  $("selfagency").innerHTML = `<div class="sub">self token: next-drive error ${fmt(mm["self/drive_pred_err"], 5)} vs no-change ${fmt(mm["self/drive_persist_err"], 5)}` +
+    (toks.includes("self") ? "" : " (self token off)") + `</div><div class="sub">agency signal ${fmt(m.agency)} · error ${fmt(mm["agency/err"], 4)} vs actions shuffled ${fmt(mm["agency/err_shuffled_action"], 4)} vs predicting no change ${fmt(mm["agency/err_zero"], 4)}</div>`;
+  const counts = m.ign_counts || {};
+  $("ignition").innerHTML = m.ign_share === undefined ? '<span class="sub">ignition monitor off (meta.ignition)</span>' :
+    `<div class="sub">winner share now ${fmt(m.ign_share)} · bimodality ${fmt(mm["ign/bimodality"], 3)} · steepness ${fmt(mm["ign/steepness"], 3)} · ignited ${fmt(100 * (mm["ign/frac_ignited"] ?? NaN), 1)} % of steps · ${fmt(mm["ign/events_per_1k"], 1)} events / 1000 steps</div>` +
+    `<div class="sub">ignitions by trigger: ${Object.entries(counts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(" · ") || "none yet"}</div>`;
+}
+
+async function indicatorsPanel() {
+  try {
+    const rows = await get("/api/indicators");
+    const col = { implemented: "var(--status-good)", partial: "var(--status-warning)", missing: "var(--status-critical)" };
+    $("indicators").innerHTML = "<table><tr><th>id</th><th>property</th><th>status</th><th>why</th><th>evidence</th></tr>" + rows.map((r) => {
+      const ev = Object.entries(r.benchmark_results || {}).map(([b, e]) => `${b} ${fmt(e.score, 3)} (${e.passed ? "pass" : e.passed === false ? "no pass" : "n/a"})`)
+        .concat(Object.entries(r.metric_values || {}).map(([k, v]) => `${k}=${fmt(v, 3)}`));
+      return `<tr title="${r.how.replace(/"/g, "'")}"><td>${r.id}</td><td>${r.property}</td><td style="color:${col[r.status]}">${r.status}</td><td>${r.why || "–"}</td><td>${ev.join("; ") || "–"}</td></tr>`;
+    }).join("") + "</table>";
+  } catch (e) { /* not ready */ }
 }
 
 function drawConcepts(c) {
@@ -225,7 +280,8 @@ $("memgo").onclick = loadMemories;
 
 setInterval(tickFast, 500);
 setInterval(tickSlow, 3000);
-tickFast(); tickSlow(); loadMemories();
+setInterval(indicatorsPanel, 30000);
+tickFast(); tickSlow(); loadMemories(); indicatorsPanel();
 
 // Link to the observatory (its own process and port, by default 8766). Behind Colab's proxy the port is part
 // of the host name, so swap it there; otherwise use the same host with the other port.

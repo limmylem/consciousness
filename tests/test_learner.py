@@ -86,7 +86,8 @@ def test_workspace_ablation_and_memory(cfg, tmp_path):
         snap = a.snapshot()
         if enabled:
             att = np.array(snap["attention"])
-            assert att.shape == (cfg.workspace.n_slots, len(TOKEN_NAMES)) and np.allclose(att.sum(-1), 1, atol=1e-4)
+            assert att.shape == (cfg.workspace.n_slots, len(a.token_names)) and np.allclose(att.sum(-1), 1, atol=1e-4)
+            assert set(TOKEN_NAMES) <= set(a.token_names)  # plus "self" when meta.selfrep is on
         life.close()
 
 

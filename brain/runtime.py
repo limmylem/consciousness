@@ -70,7 +70,7 @@ class Life:
         self.envs: list[Env] = envs or make_envs(cfg, self.B)
         self.spec = load_body(cfg.world.body.name)
         self.drives = Drives(cfg.drives, self.B)
-        self.brainstem = Brainstem(cfg.brainstem, self.B, self.rng, self.spec)
+        self.brainstem = Brainstem(cfg.brainstem, self.B, self.rng, self.spec, cfg.meta.metacog)
         self.clocks = Clocks(self.B, cfg.world.day_length_s, self.rng)
         self.governor = Governor(cfg.governor, cfg.model)
         self.agent: Agent = agent or make_agent(cfg, self.B)
@@ -202,6 +202,8 @@ class Life:
         self.log.note("checkpoint", f"saved {d.name}" + (f" (milestone: {milestone})" if milestone else "")
                       + f" in {self.last_ckpt_seconds:.1f} s; replay chunks written {stats.get('chunks_written', 0)}")
         self.log.scalar("ckpt/seconds", self.last_ckpt_seconds)
+        if self.cfg.meta.indicators_every_checkpoint:
+            self._write_indicators()
         if self.mirror is not None:
             if final:
                 self.mirror.wait()
@@ -211,6 +213,15 @@ class Life:
                 if self.mirror.last_error:
                     self.log.note("mirror", f"mirror copy failed: {self.mirror.last_error}")
         return d
+
+    def _write_indicators(self) -> None:
+        """Regenerate runs/<id>/indicators.{json,md} (Phase 5 checklist). Never stops the life."""
+        try:
+            from evals.indicators import write  # evals depends on brain; imported lazily, as the curriculum does
+
+            write(self.cfg, self.run_dir)
+        except Exception as e:  # noqa: BLE001 - a report must never crash a life
+            self.log.note("indicators", f"indicator checklist not written: {e!r}")
 
     def _restore(self, d: Path) -> None:
         st = checkpoint.load_state(d)
@@ -294,7 +305,11 @@ class Life:
             prev_handler = signal.signal(signal.SIGTERM, self._on_signal)
         ms = self.cfg.run.milestone_every_steps
         try:
+            stop_at = self.cfg.run.stop_at_step
             while max_steps is None or self.step - start_step < max_steps:
+                if stop_at is not None and self.step >= stop_at:
+                    reason = "stop_at_step"
+                    break
                 if self.kill_event.is_set() or (self.step % 10 == 0 and killswitch.requested(self.run_dir)):
                     reason = "sigterm" if self.stop_signal == "SIGTERM" else "killed"
                     break
@@ -365,6 +380,8 @@ class Life:
         prop, ract, vocal_r, sleep_r = self.brainstem.propose(ob, self.drives.x, dt)
         a, w = self.brainstem.blend(out.cont, prop, ract)
         vocal = np.where(vocal_r > 0, vocal_r, out.vocal)
+        call = self.brainstem.call_when_unsure(out.info.get("meta_conf"), dt)
+        vocal = np.where((vocal == 0) & call, 4, vocal)  # "ma": the call the caregiver answers
         sleep = np.maximum(sleep_r, out.sleep)
 
         if cfg.brainstem.inhibition and self.step % max(cfg.brainstem.inhibition_eval_every, 1) == 0:
@@ -452,6 +469,10 @@ class Life:
             for k, v in info.items():
                 L.scalar(f"agent/{k}", float(np.mean(v)))
             L.scalars(train_metrics)
+            meta_metrics = getattr(self.agent, "meta_metrics", None)
+            if meta_metrics is not None:
+                L.scalars(meta_metrics())
+            L.scalar("meta/caregiver_calls", float(self.brainstem.n_calls))
             L.scalars(self.governor.stats())
             if self.publisher is not None:
                 L.scalars(self.publisher.stats())
@@ -466,6 +487,9 @@ class Life:
                         L.scalar(f"self/temperament/{k}", v)
                 L.scalar("self/body_err", float(np.mean(self.selfmodel.body_err)))
                 L.scalar("self/intero_err", float(np.mean(self.selfmodel.intero_err)))
+        for e in getattr(self.agent, "pop_ignitions", list)():
+            if cfg.meta.ignition.log_events:
+                self.log.event("ignition", e, body=e["body"])
         for rec in getattr(self.agent, "pop_daydreams", list)():
             self.log.insert("daydreams", rec)
         inner: list[dict[str, Any]] = getattr(self.agent, "pop_inner_voice", list)()

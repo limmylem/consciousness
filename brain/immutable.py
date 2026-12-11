@@ -24,6 +24,8 @@ IMMUTABLE_CORE = (
     "evals/benchmarks.py",       # evaluators
     "evals/summary.py",
     "evals/body_benchmarks.py",  # body evaluators (reach-and-grasp, stage gate)
+    "evals/indicator_benchmarks.py",  # Phase 5 indicator evaluators
+    "evals/self_report.py",      # self-report checking harness
     "configs/benchmarks.yaml",   # pass thresholds
     "brain/governor.py",         # compute governor
     "brain/killswitch.py",       # kill switch

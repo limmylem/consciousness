@@ -14,6 +14,7 @@ learning from replay):
   chem     taste + smell x hunger             intero  homeostatic deviation
   time     blackout flag                      state   constant baseline
   memory   similarity of the recalled episode inner   fixed value while the inner voice speaks
+  self     fixed value (meta.selfrep.salience; Phase 5, only when the self token is enabled)
 There is no explicit goal relevance yet (MIND has no explicit goals); see DECISIONS D-012.
 """
 
@@ -24,6 +25,7 @@ import torch.nn.functional as F
 from torch import nn
 
 TOKEN_NAMES = ("vision", "audio", "touch", "proprio", "chem", "intero", "time", "state", "memory", "inner")
+SELF_TOKEN = "self"  # Phase 5 higher-order self-representation (meta.selfrep); appended when enabled
 
 
 def salience(obs: dict[str, torch.Tensor], prev_vision: torch.Tensor | None, drives: torch.Tensor,
@@ -69,16 +71,21 @@ class Workspace(nn.Module):
         self.use_salience = use_salience
         self.last_attn: torch.Tensor | None = None
 
-    def forward(self, tokens: torch.Tensor, sal: torch.Tensor, gain: torch.Tensor | float = 1.0
-                ) -> tuple[torch.Tensor, torch.Tensor]:
-        """tokens (N, M, d), sal (N, M), gain (N,) -> (embed (N, E), attention (N, slots, M))."""
+    def forward(self, tokens: torch.Tensor, sal: torch.Tensor, gain: torch.Tensor | float = 1.0,
+                tok_bias: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """tokens (N, M, d), sal (N, M), gain (N,) -> (embed (N, E), attention (N, slots, M)).
+
+        tok_bias (N, M): an extra additive bias per token (the attention schema's top-down control)."""
         N, M, _ = tokens.shape
         q = self.slots[None].expand(N, -1, -1)
         kv = self.norm_kv(tokens)
         bias = torch.log(1e-2 + sal) if self.use_salience else torch.zeros_like(sal)
         g = gain if isinstance(gain, float) else gain[:, None]
         # Additive float mask per (batch*head, query, key). The attention gain multiplies the bias.
-        mask = (bias * g)[:, None, None, :].expand(N, self.heads, q.shape[1], M)
+        bias = bias * g
+        if tok_bias is not None:
+            bias = bias + tok_bias
+        mask = bias[:, None, None, :].expand(N, self.heads, q.shape[1], M)
         mask = mask.reshape(N * self.heads, q.shape[1], M)
         slots, w = self.attn(q, kv, kv, attn_mask=mask, need_weights=True, average_attn_weights=True)
         slots = slots + self.ff(slots)

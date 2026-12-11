@@ -7,6 +7,7 @@ UI text must not describe MIND as conscious or sentient.
 from __future__ import annotations
 
 import json
+import math
 import threading
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,13 @@ STATIC = Path(__file__).with_name("static")
 
 
 def _jsonable(x: Any) -> Any:
+    """Plain JSON types; NaN and infinities become null (strict JSON has no NaN)."""
     if isinstance(x, np.ndarray):
-        return x.tolist()
+        return _jsonable(x.tolist())
     if isinstance(x, np.generic):
-        return x.item()
+        x = x.item()
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
     if isinstance(x, dict):
         return {k: _jsonable(v) for k, v in x.items()}
     if isinstance(x, list | tuple):
@@ -179,6 +183,14 @@ def create_app(life: Any) -> FastAPI:
         if rep is None or t >= rep.size[body]:
             raise HTTPException(404)
         return Response(encode_png(upscale(life.spec.mosaic(rep.data["vision"][body, t]), 2)), media_type="image/png")
+
+    @app.get("/api/indicators")
+    def indicators() -> JSONResponse:
+        """Phase 5 indicator checklist for this life, scored now from its log (evals/indicators.py)."""
+        from evals.indicators import assess
+
+        life.log.flush()
+        return JSONResponse(_jsonable(assess(life.cfg, Path(life.run_dir))))
 
     @app.get("/api/concepts")
     def concepts() -> JSONResponse:

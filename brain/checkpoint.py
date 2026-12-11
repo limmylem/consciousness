@@ -304,6 +304,16 @@ def restore_from_mirror(local_run: Path, mirror_run: Path) -> bool:
     return True
 
 
+def resolve_run(run: str | None, runs_dir: Path | str = "runs") -> str | None:
+    """`latest` (or None) becomes the newest checkpointed run in `runs_dir`; any other id is returned as is."""
+    if run in (None, "latest"):
+        found = latest_run(Path(runs_dir))
+        if run == "latest" and found is None:
+            raise SystemExit(f"no checkpointed run in {runs_dir}")
+        return found if run == "latest" else None
+    return run
+
+
 def latest_run(*runs_dirs: Path) -> str | None:
     """Id of the run whose newest checkpoint was written most recently, across directories."""
     best: tuple[float, str] | None = None

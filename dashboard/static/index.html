@@ -166,6 +166,42 @@ th { color: var(--text-secondary); font-weight: normal; }
     <div id="deaths"></div>
   </section>
   <section>
+    <h2>Attention schema</h2>
+    <div class="sub">A learned model of the workspace's own attention, predicted before perception; its log-prediction also biases the workspace (control). Top row = predicted share per token, bottom = actual.</div>
+    <div id="ast"></div>
+    <div id="ast-sparks"></div>
+  </section>
+  <section>
+    <h2>Metacognition</h2>
+    <div class="sub">Confidence = predicted probability that this moment's surprise stays below its running median. Calibration (ECE, Brier, AUROC) is measured on recent steps. Long low confidence calls "ma" (innate coupling).</div>
+    <div id="metacog"></div>
+    <div id="meta-sparks"></div>
+  </section>
+  <section>
+    <h2>Reality monitoring</h2>
+    <div class="sub">Source tag for a state paired with the current senses: perceived now, recalled, or imagined. Rows = true source, columns = tag (on fresh replay batches).</div>
+    <div id="reality"></div>
+    <div id="reality-sparks"></div>
+  </section>
+  <section>
+    <h2>Self token and agency</h2>
+    <div class="sub">Self token: a workspace token from the agent's own drives and dominant need, trained to predict the next drives (vs. "no change"). Agency: efference-copy prediction of the body's own sensory change; low after a push.</div>
+    <div id="selfagency"></div>
+    <div id="agency-sparks"></div>
+  </section>
+  <section>
+    <h2>Ignition</h2>
+    <div class="sub">Share of all slot attention on the winning token. Bimodality &gt; 0.555 and a step-like response to salience would suggest all-or-nothing broadcast; both can also come from softmax saturation.</div>
+    <div id="ignition"></div>
+    <div id="ign-sparks"></div>
+    <div id="ign-events"></div>
+  </section>
+  <section class="wide">
+    <h2>Indicator checklist</h2>
+    <div class="sub">Theory-derived indicator properties (Butlin et al. 2023) scored for this build and life: implemented, partial or missing. Indicators describe mechanisms; they are not evidence of experience. See docs/indicators.md.</div>
+    <div id="indicators"></div>
+  </section>
+  <section>
     <h2>Developmental benchmarks</h2>
     <div id="bench"></div>
   </section>

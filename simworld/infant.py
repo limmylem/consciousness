@@ -104,6 +104,7 @@ class InfantWorld(World):
         self.q = self.rest.copy()
         self.q[self.J["trunk_pitch"]] = POSTURE_PITCH[self.posture]
         self.dq = np.zeros_like(self.q)
+        self.push_q = np.zeros_like(self.q)  # pending external joint displacement ("push" command)
         self.closure = np.zeros(2)
         self.pinch = np.zeros(2)
         self.held = [None, None]
@@ -259,7 +260,8 @@ class InfantWorld(World):
         tp = self.J["trunk_pitch"]
         if fell is not None:
             step[tp] = qt[tp] - self.q[tp]  # a fall is fast
-        self.q = np.clip(self.q + step, self.lo, self.hi)
+        self.q = np.clip(self.q + step + self.push_q, self.lo, self.hi)  # push_q: external shove (tests)
+        self.push_q[:] = 0.0
         self.dq = (self.q - q0) / dt
         self.exertion = float(np.abs(self.q - q0)[self.effort_idx].sum())
         self.fatigue = float(np.clip(self.fatigue + self.bc.fatigue_rate * self.exertion
@@ -807,6 +809,10 @@ class InfantWorld(World):
                     "hands": [h.tolist() for h in self.hands], "held": list(self.held), "stage": self.stage,
                     "mouth": self.mouth_pos3().tolist(), "shoulder": self.shoulder_center3().tolist(),
                     "heading": self.heading, "pos": self.pos.tolist()}
+        if name == "push":  # agency tests: an external shove, applied as joint displacements during the next step
+            for k, v in (args.get("joints") or {}).items():
+                self.push_q[self.J[k]] += float(v)
+            return {"pending": {self.jnames[i]: float(v) for i, v in enumerate(self.push_q) if v}}
         if name == "set_physiology":
             for k in ("stomach", "arousal", "fatigue", "breath"):
                 if k in args:

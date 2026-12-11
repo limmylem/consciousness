@@ -47,6 +47,11 @@ Two Phase 4 fixes (D-045), each with a switch:
   beta 1 covers every dimension and the policy never acts on the body.
 * startle_habituation: repeated startles weaken (activation 1 - h, h decays over ~60 s), as a real
   Moro reflex habituates; a caregiver talking next to the infant no longer keeps its arms flung out.
+
+Innate coupling for metacognition (Phase 5, D-046; switch meta.metacog.call_caregiver):
+call_when_unsure  the learned confidence (brain/meta.py) has stayed below call_below for call_after_steps
+                  steps and no call was made in the last call_cooldown_s world seconds -> vocalise "ma"
+                  (the token the caregiver answers). The confidence is learned; only this link is innate.
 """
 
 from __future__ import annotations
@@ -55,7 +60,7 @@ import numpy as np
 
 from bridge.schema import BodySpec, load_body
 
-from .config import BrainstemCfg
+from .config import BrainstemCfg, MetacogCfg
 from .drives import IDX
 
 REFLEXES = ("startle", "pain_withdrawal", "mouth", "grasp", "orienting", "novelty", "babbling",
@@ -88,8 +93,10 @@ INFANT_MASKS = {  # reflex -> continuous action labels it drives
 
 
 class Brainstem:
-    def __init__(self, cfg: BrainstemCfg, B: int, rng: np.random.Generator, spec: BodySpec | None = None):
+    def __init__(self, cfg: BrainstemCfg, B: int, rng: np.random.Generator, spec: BodySpec | None = None,
+                 metacog: MetacogCfg | None = None):
         self.cfg = cfg
+        self.metacog = metacog
         self.B = B
         self.rng = rng
         self.spec = spec or load_body("stage_a")
@@ -115,6 +122,9 @@ class Brainstem:
         self.ou = np.zeros((B, self.nc), np.float32)
         self.prev_small: np.ndarray | None = None
         self.last_activation: dict[str, np.ndarray] = {}
+        self.low_conf = np.zeros(B, np.int64)  # steps in a row with low confidence (call_when_unsure)
+        self.since_call = np.full(B, 1e9, np.float32)  # world seconds since the last uncertainty call
+        self.n_calls = 0
 
     def _startle(self, trigger: np.ndarray, dt: float) -> np.ndarray:
         """Startle activation: a trigger sets it to 1 - h (h = habituation trace), else it fades over
@@ -377,6 +387,19 @@ class Brainstem:
             out = out + g * m * prop["babbling"]
         return np.clip(out, -1, 1).astype(np.float32), wmax
 
+    def call_when_unsure(self, conf: np.ndarray | None, dt: float) -> np.ndarray:
+        """(B,) bool: call the caregiver now because confidence has been low for a while (see module doc)."""
+        m = self.metacog
+        self.since_call += dt
+        if conf is None or m is None or not (self.cfg.enabled and m.enabled and m.call_caregiver):
+            return np.zeros(self.B, bool)
+        self.low_conf = np.where(np.asarray(conf) < m.call_below, self.low_conf + 1, 0)
+        call = (self.low_conf >= m.call_after_steps) & (self.since_call >= m.call_cooldown_s)
+        self.since_call = np.where(call, 0.0, self.since_call).astype(np.float32)
+        self.low_conf = np.where(call, 0, self.low_conf)
+        self.n_calls += int(call.sum())
+        return call
+
     def mean_blend(self) -> float:
         """The headline reflex-integration metric: mean beta over the motor reflexes."""
         return float(np.mean([self.beta[r] for r in self.masks]))
@@ -425,6 +448,8 @@ class Brainstem:
         self.startle_h[b] = 0
         self.prev_pain[b] = 0
         self.ou[b] = 0
+        self.low_conf[b] = 0
+        self.since_call[b] = 1e9
 
     def state_dict(self) -> dict:
         return {"beta": self.beta, "competence": self.competence, "ou": self.ou.tolist(),
@@ -432,7 +457,8 @@ class Brainstem:
                 "prev_loud": self.prev_loud.tolist(), "prev_damage": self.prev_damage.tolist(),
                 "startle_t": self.startle_t.tolist(), "startle_h": self.startle_h.tolist(),
                 "prev_pain": self.prev_pain.tolist(),
-                "step_ph": self.step_ph.tolist(),
+                "step_ph": self.step_ph.tolist(), "low_conf": self.low_conf.tolist(),
+                "since_call": self.since_call.tolist(), "n_calls": self.n_calls,
                 "prev_small": None if self.prev_small is None else self.prev_small.tolist()}
 
     def load_state_dict(self, d: dict) -> None:
@@ -446,5 +472,9 @@ class Brainstem:
         for k in ("prev_loud", "prev_damage", "startle_t", "startle_h", "prev_pain", "step_ph"):
             if k in d:
                 setattr(self, k, np.asarray(d[k], np.float32))
+        if "low_conf" in d:
+            self.low_conf = np.asarray(d["low_conf"], np.int64)
+            self.since_call = np.asarray(d["since_call"], np.float32)
+            self.n_calls = int(d.get("n_calls", 0))
         if d.get("prev_small") is not None:
             self.prev_small = np.asarray(d["prev_small"], np.float64)

@@ -41,11 +41,12 @@ from .drives import IDX
 from .drives import NAMES as DRIVE_NAMES
 from .governor import Governor
 from .memory import VEC_FIELDS, Replay, encode_action
+from .meta import SOURCES, IgnitionMonitor, MetaNets, Ring, calibration, describe_attention
 from .nets import N_CTX, RSSM, Actor, Critic, Decoders, Encoder, Ensemble, kl_loss, preprocess, symexp, symlog
 from .retrieval import Concepts, LatentIndex
 from .vision_quality import CODE as VIS_CODE
 from .vision_quality import label as vision_label
-from .workspace import TOKEN_NAMES, Workspace, salience, slot_similarity
+from .workspace import SELF_TOKEN, TOKEN_NAMES, Workspace, salience, slot_similarity
 
 OBS_FIELDS = ("vision", *VEC_FIELDS)
 MEM_MIN_AGE = 200  # steps: recall only memories that are not the immediate past
@@ -94,6 +95,19 @@ class LearningAgent:
         self.actor = Actor(feat + N_CTX, m.hidden, spec.n_cont, spec.n_vocal)
         self.critic = Critic(feat + N_CTX, m.hidden)
         self.critic_slow = copy.deepcopy(self.critic).requires_grad_(False)
+        # Phase 5 meta-modules (brain/meta.py). Built from their own seed, so switching them off leaves every
+        # other module's initial weights unchanged; the self token and attention schema need the workspace.
+        mc = cfg.meta.model_copy(deep=True)
+        if self.ws is None:
+            mc.selfrep.enabled = mc.attention_schema.enabled = False
+        self.use_self, self.use_ast = mc.selfrep.enabled, mc.attention_schema.enabled
+        self.token_names: tuple[str, ...] = TOKEN_NAMES + ((SELF_TOKEN,) if self.use_self else ())
+        self.body_dim = spec.token_dims().get("proprio", 0)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(cfg.run.seed + 11)
+            meta = MetaNets(mc, feat, len(DRIVE_NAMES), m.d_token, len(self.token_names), spec.n_act,
+                            self.body_dim, m.embed)
+        self.meta: MetaNets | None = meta if len(meta.parts) else None
         for mod in self.modules():
             mod.to(self.device)
         self.model_params = [p for mod in (self.enc, self.rssm, self.dec, self.perc, self.ws) if mod is not None
@@ -102,6 +116,7 @@ class LearningAgent:
         self.opt_ens = torch.optim.Adam(self.ens.parameters(), lr=t.lr_model)
         self.opt_actor = torch.optim.Adam(self.actor.parameters(), lr=t.lr_actor, eps=1e-6)
         self.opt_critic = torch.optim.Adam(self.critic.parameters(), lr=t.lr_critic, eps=1e-6)
+        self.opt_meta = torch.optim.Adam(self.meta.parameters(), lr=mc.lr) if self.meta is not None else None
 
         self.rng = np.random.default_rng(cfg.run.seed + 7)
         self.replay = Replay(B, cfg.memory.capacity, S, len(DRIVE_NAMES), N_TIME_FEATURES, self.rng,
@@ -120,12 +135,29 @@ class LearningAgent:
         self.last_drives = np.zeros((B, len(DRIVE_NAMES)), np.float32)
         self.last_tfeat = np.zeros((B, N_TIME_FEATURES), np.float32)
         self.last_surprise = np.zeros(B, np.float32)
+        self.last_kl = np.zeros(B, np.float32)  # raw surprise (KL) of the last step
+        self.last_vocal = np.zeros(B, np.int64)  # the policy's own vocal token (before the brainstem)
         self.last_reward = np.zeros(B, np.float32)
         self.mem_now = np.zeros((B, feat), np.float32)
         self.sim_now = np.zeros(B, np.float32)
         self.concept_now = np.full(B, -1)
-        self.last_sal = np.zeros((B, len(TOKEN_NAMES)), np.float32)
-        self.last_attn = np.zeros((B, w.n_slots, len(TOKEN_NAMES)), np.float32)
+        M = len(self.token_names)
+        self.last_sal = np.zeros((B, M), np.float32)
+        self.last_attn = np.zeros((B, w.n_slots, M), np.float32)
+        # Phase 5 per-step state (all in TRANSIENT, so a resumed life continues exactly)
+        self.meta_med: float | None = None  # running median of surprise (KL): the metacognition target
+        self.calib = Ring(mc.metacog.calib_window, 2)  # (confidence, outcome) pairs
+        ic = mc.ignition
+        self.ign = IgnitionMonitor(B, M, ic.window, ic.threshold, ic.min_gap_steps) \
+            if ic.enabled and self.ws is not None else None
+        self.last_conf = np.full(B, 0.5, np.float32)
+        self.last_ast = np.full((B, M), 1.0 / M, np.float32)  # attention schema's predicted attention
+        self.last_reality = np.full((B, 2), np.nan, np.float32)  # P(perception | now), P(memory | recall)
+        self.body_prev: np.ndarray | None = None
+        self.last_agency = np.ones(B, np.float32)
+        self.last_agency_err = np.zeros(B, np.float32)
+        self.last_share = np.zeros(B, np.float32)
+        self.meta_train: dict[str, float] = {}
         self.idle = np.zeros(B, bool)
         self.inner_prev = np.zeros(B, np.int64)
         self.inner_tok = np.zeros(B, np.int64)  # what the inner voice "said" last step (never emitted)
@@ -153,12 +185,23 @@ class LearningAgent:
         self._recall_q: np.ndarray | None = None
 
     # ------------------------------------------------------------------ helpers
-    def modules(self) -> list[nn.Module]:
-        mods: list[nn.Module] = [self.enc, self.rssm, self.perc, self.dec, self.ens, self.actor, self.critic,
-                                 self.critic_slow]
-        return mods + ([self.ws] if self.ws is not None else [])
+    def _named(self) -> list[tuple[str, nn.Module]]:
+        out: list[tuple[str, nn.Module]] = [
+            ("enc", self.enc), ("rssm", self.rssm), ("perc", self.perc), ("dec", self.dec), ("ens", self.ens),
+            ("actor", self.actor), ("critic", self.critic), ("critic_slow", self.critic_slow)]
+        if self.ws is not None:
+            out.append(("ws", self.ws))
+        if getattr(self, "meta", None) is not None:
+            out.append(("meta", self.meta))  # type: ignore[arg-type]
+        return out
 
-    MODULE_NAMES = ("enc", "rssm", "perc", "dec", "ens", "actor", "critic", "critic_slow", "ws")
+    def modules(self) -> list[nn.Module]:
+        return [mod for _, mod in self._named()]
+
+    @property
+    def MODULE_NAMES(self) -> tuple[str, ...]:  # noqa: N802 (kept for evals.benchmarks.load_weights)
+        """Names of modules(), in the same order (only the modules this brain has)."""
+        return tuple(k for k, _ in self._named())
 
     def n_params(self) -> int:
         return sum(p.numel() for mod in self.modules() if mod is not self.critic_slow for p in mod.parameters())
@@ -202,15 +245,33 @@ class LearningAgent:
     def _inner_sal(self, inner: torch.Tensor) -> torch.Tensor:
         return (inner > 0).float() * self.cfg.language.inner_salience
 
+    def _salience(self, obs: dict[str, torch.Tensor], prev_v: torch.Tensor | None, drives: torch.Tensor,
+                  sim: torch.Tensor, tf: torch.Tensor, inner: torch.Tensor) -> torch.Tensor:
+        s = salience(obs, prev_v, drives, sim, tf, self._inner_sal(inner), self.vis_dims)
+        if self.use_self:
+            s = torch.cat([s, torch.full_like(s[..., :1], self.cfg.meta.selfrep.salience)], -1)
+        return s
+
+    def _ast(self, prior_feat: torch.Tensor, drives: torch.Tensor) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        """Attention schema: (predicted attention logits, top-down bias for the workspace or None)."""
+        if not self.use_ast or self.meta is None:
+            return None, None
+        logits = self.meta.ast_logits(prior_feat.detach(), drives)
+        g = self.cfg.meta.attention_schema.control_gain
+        return logits, (g * F.log_softmax(logits, -1).detach() if g > 0 else None)
+
     def perceive(self, tokens: torch.Tensor, e_cat: torch.Tensor, h: torch.Tensor, mem: torch.Tensor,
-                 sal: torch.Tensor, gain: torch.Tensor | float, inner: torch.Tensor
+                 sal: torch.Tensor, gain: torch.Tensor | float, inner: torch.Tensor,
+                 drives: torch.Tensor | None = None, tok_bias: torch.Tensor | None = None
                  ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Embedding for the posterior: through the workspace, or a plain concatenation (ablation)."""
         if self.ws is None:
             return e_cat, None
-        toks = torch.cat([tokens, self.perc["state"](h)[:, None], self.perc["mem"](mem)[:, None],
-                          self.perc["inner"](inner)[:, None]], 1)
-        return self.ws(toks, sal, gain)
+        toks = [tokens, self.perc["state"](h)[:, None], self.perc["mem"](mem)[:, None],
+                self.perc["inner"](inner)[:, None]]
+        if self.use_self and self.meta is not None and drives is not None:
+            toks.append(self.meta.self_token(drives)[:, None])
+        return self.ws(torch.cat(toks, 1), sal, gain, tok_bias)
 
     # ------------------------------------------------------------------ acting
     @torch.no_grad()
@@ -219,8 +280,11 @@ class LearningAgent:
         self.last_drives, self.last_tfeat = drives.copy(), tfeat.copy()
         ot = self._obs_t(obs)
         dr, tf = self._t(drives, torch.float32), self._t(tfeat, torch.float32)
-        tokens, e_cat = self.enc(preprocess(ot, tf, self.spec))
+        x = preprocess(ot, tf, self.spec)
+        tokens, e_cat = self.enc(x)
         self.h, prior = self.rssm.img_step(self.h, self.z, self.prev_action)
+        prior_feat = torch.cat([self.h, prior.mean], -1)
+        ast_logits, tok_bias = self._ast(prior_feat, dr)
         self._prior_src = (self.h, prior.mean)  # references only: decoded by observatory_view on request
 
         # recall: what does this moment resemble?
@@ -231,10 +295,10 @@ class LearningAgent:
             self._recall_q = q
         mem, sim = self._t(self.mem_now, torch.float32), self._t(self.sim_now, torch.float32)
         inner = self._t(self.inner_tok)
-        sal = salience(ot, self.prev_vision, dr, sim, tf, self._inner_sal(inner), self.vis_dims)
-        e, attn = self.perceive(tokens, e_cat, self.h, mem, sal, self._gain(dr), inner)
+        sal = self._salience(ot, self.prev_vision, dr, sim, tf, inner)
+        e, attn = self.perceive(tokens, e_cat, self.h, mem, sal, self._gain(dr), inner, dr, tok_bias)
         if cfg.selfmodel.enabled and self.ticks % cfg.selfmodel.every == 0:
-            self._self_predict(torch.cat([self.h, prior.mean], -1), preprocess(ot, tf, self.spec))
+            self._self_predict(prior_feat, x)
         post = self.rssm.post(self.h, e)
         self.z = post.sample()
         self.prev_vision = ot["vision"]
@@ -247,6 +311,7 @@ class LearningAgent:
         mean = self.surprise_mean.update(float(kl.mean()))
         sn = np.clip(kl / (3 * mean + 1e-6), 0, 1).astype(np.float32)
         self.last_surprise = sn
+        self.last_kl = kl.astype(np.float32)
 
         feat = torch.cat([self.h, self.z], -1)
         fnp = feat.cpu().numpy()
@@ -260,8 +325,17 @@ class LearningAgent:
         self.idle = (self.last_sal[:, :7].max(1) < cfg.imagination.salience_threshold) & (obs["intero"][:, 5] < 0.5)
 
         ctx = torch.cat([dr, tf], -1)
-        explore = 1.0 + 0.5 * dr[:, IDX["arousal"], None] if cfg.neuromod.enabled else 1.0
+        explore: torch.Tensor | float = 1.0 + 0.5 * dr[:, IDX["arousal"], None] if cfg.neuromod.enabled else 1.0
+        if self.meta is not None:
+            self._meta_act(prior_feat, kl, ast_logits, attn, feat, e_cat, x, mem, obs)
+            mcg = cfg.meta.metacog
+            if self.meta.has("conf") and mcg.act_on_uncertainty:  # information seeking: explore more when unsure
+                explore = explore * (1.0 + mcg.explore_gain * (1.0 - self._t(self.last_conf)))[:, None]
+        if self.ign is not None and attn is not None:
+            self.last_share = self.ign.observe(self.last_attn, self.last_sal, self.token_names, self.ticks,
+                                               obs["time"][:, 0])
         _, parts = self.actor.sample(torch.cat([feat, ctx], -1), explore)
+        self.last_vocal = parts["vocal"].cpu().numpy().astype(np.int64)
         value = self.critic(torch.cat([feat, ctx], -1))
         self._inner_step(torch.cat([feat, ctx], -1), obs)
         self.ticks += 1
@@ -271,6 +345,7 @@ class LearningAgent:
                 "concept": self.concept_now.astype(np.float32),
                 "inner": self.inner_tok.astype(np.float32),
                 "self_body_err": self.self_pred["body_err"], "self_intero_err": self.self_pred["intero_err"]}
+        info.update(self._meta_info())
         return AgentOut(parts["cont"].cpu().numpy(), parts["vocal"].cpu().numpy(),
                         parts["sleep"].long().cpu().numpy(), info)
 
@@ -282,7 +357,7 @@ class LearningAgent:
         bit-identical to one without). The ghost is the world model's prediction of this step's
         frame before seeing it: the vision decoder applied to the prior mean."""
         out: dict[str, Any] = {
-            "tokens": list(TOKEN_NAMES), "salience": self.last_sal.tolist(),
+            "tokens": list(self.token_names), "salience": self.last_sal.tolist(),
             "attention": self.last_attn.tolist() if self.ws is not None else None,
             "recall_sim": self.sim_now.tolist(), "concept": self.concept_now.tolist(),
             "inner": self.inner_tok.tolist(), "idle": self.idle.tolist(), "surprise": self.last_surprise.tolist(),
@@ -312,6 +387,189 @@ class LearningAgent:
         if self.ws is None:
             return None
         return float(slot_similarity(torch.as_tensor(self.last_attn)).mean())
+
+    # ------------------------------------------------------------------ Phase 5 meta-modules
+    @torch.no_grad()
+    def _meta_act(self, prior_feat: torch.Tensor, kl: np.ndarray, ast_logits: torch.Tensor | None,
+                  attn: torch.Tensor | None, feat: torch.Tensor, e_cat: torch.Tensor, x: dict[str, torch.Tensor],
+                  mem: torch.Tensor, obs: dict[str, np.ndarray]) -> None:
+        """Per-step readouts of the meta-modules while acting (no learning here)."""
+        meta, mc = self.meta, self.cfg.meta
+        assert meta is not None
+        valid = ~self.first
+        if meta.has("conf"):
+            conf = torch.sigmoid(meta.confidence_logit(prior_feat)).cpu().numpy().astype(np.float32)
+            if self.meta_med is not None and valid.any():
+                outcome = (kl < self.meta_med).astype(np.float32)
+                self.calib.add(np.stack([conf[valid], outcome[valid]], 1))
+            if valid.any():  # running median of surprise (quantile tracking)
+                kv = kl[valid]
+                if self.meta_med is None:
+                    self.meta_med = float(np.median(kv))
+                else:
+                    step = mc.metacog.median_rate * max(self.surprise_mean.value or 1.0, 1e-3)
+                    self.meta_med = float(max(self.meta_med + step * float(np.mean(np.sign(kv - self.meta_med))),
+                                              1e-6))
+            self.last_conf = conf
+        if ast_logits is not None:
+            self.last_ast = torch.softmax(ast_logits, -1).cpu().numpy().astype(np.float32)
+        if meta.has("reality"):
+            p_now = torch.softmax(meta.reality_logits(feat, e_cat), -1)[:, 0]
+            p_mem = torch.softmax(meta.reality_logits(mem, e_cat), -1)[:, 1]
+            has_mem = self.sim_now > 0
+            self.last_reality = np.stack([p_now.cpu().numpy(), np.where(has_mem, p_mem.cpu().numpy(), np.nan)],
+                                         1).astype(np.float32)
+        if meta.has("agency"):
+            body = x["proprio"]
+            if self.body_prev is not None:
+                bp = self._t(self.body_prev, torch.float32)
+                err = (body - bp - meta.agency_delta(bp, self.prev_action)).pow(2).mean(-1).cpu().numpy()
+                err[self.first] = 0.0
+                self.last_agency_err = err.astype(np.float32)
+                self.last_agency = np.exp(-err / mc.agency.err_scale).astype(np.float32)
+            self.body_prev = body.cpu().numpy()
+
+    def _meta_info(self) -> dict[str, np.ndarray]:
+        out: dict[str, np.ndarray] = {}
+        if self.meta is not None and self.meta.has("conf"):
+            out["meta_conf"] = self.last_conf.copy()
+        if self.use_ast:
+            out["ast_hit"] = (self.last_ast.argmax(1) == self.last_attn.mean(1).argmax(1)).astype(np.float32)
+        if self.meta is not None and self.meta.has("reality"):
+            out["reality_now_percept"] = self.last_reality[:, 0].copy()
+        if self.meta is not None and self.meta.has("agency"):
+            out["agency"] = self.last_agency.copy()
+            out["agency_err"] = self.last_agency_err.copy()
+        if self.ign is not None:
+            out["ign_share"] = self.last_share.astype(np.float32)
+        return out
+
+    def meta_metrics(self) -> dict[str, float]:
+        """Rolling Phase 5 statistics for the logger (calibration, ignition, last training metrics)."""
+        out: dict[str, float] = {}
+        d = self.calib.data()
+        if len(d) >= 50:
+            mc = self.cfg.meta.metacog
+            out.update({f"meta/{k}": v for k, v in calibration(d[:, 0], d[:, 1], mc.calib_bins).items()})
+        if self.meta_med is not None:
+            out["meta/kl_median"] = self.meta_med
+        if self.ign is not None:
+            out.update(self.ign.stats())
+        return out
+
+    def pop_ignitions(self) -> list[dict[str, Any]]:
+        return self.ign.pop_events() if self.ign is not None else []
+
+    def attention_description(self, b: int = 0) -> str | None:
+        if not self.use_ast:
+            return None
+        return describe_attention(self.last_ast[b], self.last_attn[b].mean(0), self.last_sal[b], self.token_names)
+
+    def _meta_loss(self, seq: dict[str, Any], batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, dict[str, float]]:
+        """Losses of the learned meta-modules on one replay batch. Metrics are measured on the batch before
+        the update step (so each is a fresh-sample estimate, not a fit to data already trained on)."""
+        meta, mc = self.meta, self.cfg.meta
+        zero = torch.zeros((), device=self.device)
+        if meta is None:
+            return zero, {}
+        loss, out = zero, {}
+        first = batch["is_first"]
+        nf = (~first[:, 1:]).float()  # (N, L-1): step t -> t+1 is within one life
+        if seq.get("ast") is not None and seq["attn"] is not None:  # attention schema
+            actual = seq["attn"].mean(2).detach()  # (N, L, M)
+            logp = F.log_softmax(seq["ast"], -1)
+            ent = (actual * torch.log(actual + 1e-8)).sum(-1)
+            kl = (ent - (actual * logp).sum(-1)).mean()
+            mean_a = actual.mean((0, 1), keepdim=True)
+            kl_const = (ent - (actual * torch.log(mean_a + 1e-8)).sum(-1)).mean()
+            loss = loss + kl
+            out.update({"ast/kl": float(kl.detach()), "ast/kl_constant": float(kl_const),
+                        "ast/top1_acc": float((seq["ast"].argmax(-1) == actual.argmax(-1)).float().mean())})
+        if meta.has("conf") and self.meta_med is not None:  # metacognition
+            pf = torch.cat([seq["h"], seq["prior"].mean], -1).detach()
+            logit = meta.confidence_logit(pf)
+            klt = torch.distributions.kl_divergence(seq["post"], seq["prior"]).sum(-1).detach()
+            tgt = (klt < self.meta_med).float()
+            msk = (~first).float()
+            bce = ((F.binary_cross_entropy_with_logits(logit, tgt, reduction="none") * msk).sum()
+                   / msk.sum().clamp(min=1))
+            loss = loss + bce
+            acc = ((((logit > 0).float() == tgt).float() * msk).sum() / msk.sum().clamp(min=1))
+            out.update({"meta/conf_bce": float(bce.detach()), "meta/conf_train_acc": float(acc)})
+        if meta.has("reality"):
+            rl, rm = self._reality_loss(seq, batch)
+            loss = loss + rl
+            out.update(rm)
+        if meta.has("self_tok"):  # higher-order self-representation: predict how the drives change next
+            dr = batch["drives"]
+            pred = dr[:, :-1] + meta.parts["self_pred"](meta.self_token(dr[:, :-1]))
+            err = ((pred - dr[:, 1:]) ** 2).mean(-1)
+            base = ((dr[:, :-1] - dr[:, 1:]) ** 2).mean(-1)  # persistence: "my state will not change"
+            e = (err * nf).sum() / nf.sum().clamp(min=1)
+            loss = loss + mc.selfrep.predict_weight * e
+            out.update({"self/drive_pred_err": float(e.detach()),
+                        "self/drive_persist_err": float((base * nf).sum() / nf.sum().clamp(min=1))})
+        if meta.has("agency"):  # efference copy: own action -> change of body sense
+            body = seq["x"]["proprio"].detach()
+            act = batch["action"]
+            d = body[:, 1:] - body[:, :-1]
+            pred = meta.agency_delta(body[:, :-1], act[:, :-1])
+            err = ((pred - d) ** 2).mean(-1)
+            e = (err * nf).sum() / nf.sum().clamp(min=1)
+            loss = loss + e
+            with torch.no_grad():  # does the action matter? the same prediction with actions shuffled across the batch
+                perm = torch.roll(torch.arange(act.shape[0], device=self.device), 1)
+                e_sh = ((((meta.agency_delta(body[:, :-1], act[perm, :-1]) - d) ** 2).mean(-1) * nf).sum()
+                        / nf.sum().clamp(min=1))
+            out.update({"agency/err": float(e.detach()), "agency/err_zero": float(((d ** 2).mean(-1) * nf).sum()
+                                                                               / nf.sum().clamp(min=1)),
+                        "agency/err_shuffled_action": float(e_sh)})
+        return loss, out
+
+    def _reality_loss(self, seq: dict[str, Any], batch: dict[str, torch.Tensor]
+                      ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Reality monitoring: classify (state, current senses) as perceived (posterior state at t), recalled
+        (a memory from the latent index, or another moment of the batch before the index fills) or imagined
+        (the world model rolled k steps forward from t-k with the actions taken, without the senses)."""
+        assert self.meta is not None
+        rc = self.cfg.meta.reality
+        feat, emb, first = seq["feat"].detach(), seq["embed"].detach(), batch["is_first"]
+        N, L = feat.shape[:2]
+        k, n = rc.imagine_steps, rc.samples
+        zero = torch.zeros((), device=self.device)
+        if k >= L:
+            return zero, {}
+        rng = np.random.default_rng([self.cfg.run.seed, 31, self.updates])  # no draw from the life's own streams
+        bi, ti = rng.integers(0, N, n), rng.integers(k, L, n)
+        fnp = first.cpu().numpy()
+        ok = np.array([not fnp[b, t - k + 1: t + 1].any() for b, t in zip(bi, ti)])
+        bi_t, ti_t = torch.as_tensor(bi, device=self.device), torch.as_tensor(ti, device=self.device)
+        perc, e_now = feat[bi_t, ti_t], emb[bi_t, ti_t]
+        g = torch.Generator(device=self.device).manual_seed(int(rng.integers(2**31)))
+        with torch.no_grad():
+            h, z = seq["h"][bi_t, ti_t - k].detach(), seq["z"][bi_t, ti_t - k].detach()
+            for j in range(k):
+                h, pr = self.rssm.img_step(h, z, batch["action"][bi_t, ti_t - k + j])
+                z = pr.mean + pr.stddev * torch.randn(pr.mean.shape, generator=g, device=self.device)
+            imag = torch.cat([h, z], -1)
+        if self.index.n >= n:
+            mem = self._t(self.index.keys[rng.integers(0, self.index.n, n)], torch.float32)
+        else:
+            mem = feat[(bi_t + 1) % N, torch.as_tensor(rng.integers(0, L, n), device=self.device)]
+        okt = torch.as_tensor(ok, device=self.device)
+        X = torch.cat([perc, mem, imag[okt]])
+        E = torch.cat([e_now, e_now, e_now[okt]])
+        y = torch.cat([torch.zeros(n), torch.ones(n), torch.full((int(ok.sum()),), 2.0)]).long().to(self.device)
+        logits = self.meta.reality_logits(X, E)
+        loss = F.cross_entropy(logits, y)
+        pred = logits.argmax(-1)
+        out = {"reality/ce": float(loss.detach()), "reality/acc": float((pred == y).float().mean())}
+        for i, a in enumerate(SOURCES):
+            m = y == i
+            if m.any():
+                for j, b in enumerate(SOURCES):
+                    out[f"reality/{a}_as_{b}"] = float((pred[m] == j).float().mean())
+        return loss, out
 
     def _inner_step(self, x: torch.Tensor, obs: dict[str, np.ndarray]) -> None:
         """Inner voice: sample a token from the same vocal head, but never emit it.
@@ -418,8 +676,9 @@ class LearningAgent:
         self.was_asleep = asleep.copy()
         if not out:
             return {}
-        self.last_metrics = {k: float(np.mean(v)) for k, v in out.items()}
-        return self.last_metrics
+        new = {k: float(np.mean(v)) for k, v in out.items()}
+        self.last_metrics = {**self.last_metrics, **new}  # a dream-only tick keeps the last update's metrics
+        return new
 
     # ------------------------------------------------------------------ sleep consolidation
     def _sleep_transitions(self, asleep: np.ndarray) -> None:
@@ -498,18 +757,21 @@ class LearningAgent:
         first_v = batch["is_first"].reshape(*batch["is_first"].shape, *([1] * self.vis_dims))
         prev_v = torch.where(first_v, obs["vision"], prev_v)
         inner = batch["inner"].long()
-        sal = salience(obs, prev_v, batch["drives"], batch["mem_sim"], batch["tfeat"], self._inner_sal(inner),
-                       self.vis_dims)
+        sal = self._salience(obs, prev_v, batch["drives"], batch["mem_sim"], batch["tfeat"], inner)
         gain = self._gain(batch["drives"])
         h, z = self.rssm.initial(N, self.device)
         a_prev = torch.zeros(N, self.n_act, device=self.device)
-        hs, zs, pm, ps, qm, qs, ws = [], [], [], [], [], [], []
+        hs, zs, pm, ps, qm, qs, ws, asts = [], [], [], [], [], [], [], []
         for i in range(L):
             keep = (~batch["is_first"][:, i]).float()[:, None]
             h, z, a_prev = h * keep, z * keep, a_prev * keep
             h, prior = self.rssm.img_step(h, z, a_prev)
             g = gain[:, i] if isinstance(gain, torch.Tensor) else gain
-            e, w = self.perceive(tokens[:, i], e_cat[:, i], h, batch["mem"][:, i], sal[:, i], g, inner[:, i])
+            al, tb = self._ast(torch.cat([h, prior.mean], -1), batch["drives"][:, i])
+            e, w = self.perceive(tokens[:, i], e_cat[:, i], h, batch["mem"][:, i], sal[:, i], g, inner[:, i],
+                                 batch["drives"][:, i], tb)
+            if al is not None:
+                asts.append(al)
             if w is not None:
                 ws.append(w)
             post = self.rssm.post(h, e)
@@ -524,7 +786,7 @@ class LearningAgent:
         st = lambda xs: torch.stack(xs, 1)  # noqa: E731
         return {"h": st(hs), "z": st(zs), "feat": torch.cat([st(hs), st(zs)], -1), "embed": e_cat, "x": x,
                 "tokens": tokens, "post": Normal(st(pm), st(ps)), "prior": Normal(st(qm), st(qs)),
-                "attn": st(ws) if ws else None}
+                "attn": st(ws) if ws else None, "ast": st(asts) if asts else None}
 
     def world_model_loss(self, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, dict[str, float], dict]:
         m = self.cfg.model
@@ -603,10 +865,18 @@ class LearningAgent:
         nm = self._neuromod()
         batch = self._sample()
         loss, metrics, seq = self.world_model_loss(batch)
+        m_loss, m_metrics = self._meta_loss(seq, batch)
+        metrics.update(m_metrics)
         self.opt_model.zero_grad(set_to_none=True)
-        (loss * nm["da"]).backward()
+        if self.opt_meta is not None:
+            self.opt_meta.zero_grad(set_to_none=True)
+        (loss * nm["da"] + m_loss).backward()
         torch.nn.utils.clip_grad_norm_(self.model_params, cfg.train.grad_clip)
         self.opt_model.step()
+        if self.opt_meta is not None and self.meta is not None:
+            torch.nn.utils.clip_grad_norm_(self.meta.parameters(), cfg.train.grad_clip)
+            self.opt_meta.step()
+            self.meta_train = m_metrics
         self.loss_fast.update(metrics["wm/loss"])
         self.loss_slow.update(metrics["wm/loss"])
 
@@ -787,16 +1057,23 @@ class LearningAgent:
     # per-step state that is not weights or memory; saved so a resumed life continues exactly
     TRANSIENT = ("prev_vision", "last_drives", "last_tfeat", "last_surprise", "last_reward", "mem_now", "sim_now",
                  "concept_now", "last_sal", "last_attn", "idle", "inner_prev", "since_train", "sleep_rec",
-                 "was_asleep", "holdout", "self_pred", "n_daydreams", "last_metrics")
+                 "was_asleep", "holdout", "self_pred", "n_daydreams", "last_metrics",
+                 "meta_med", "calib", "ign", "last_conf", "last_ast", "last_reality", "body_prev", "last_agency",
+                 "last_agency_err", "last_share", "meta_train", "last_kl", "last_vocal")
+
+    def _opts(self) -> list[tuple[str, torch.optim.Optimizer]]:
+        out: list[tuple[str, torch.optim.Optimizer]] = [
+            ("model", self.opt_model), ("ens", self.opt_ens), ("actor", self.opt_actor),
+            ("critic", self.opt_critic)]
+        return out + ([("meta", self.opt_meta)] if self.opt_meta is not None else [])
 
     def save(self, path: Path, store: Path | None = None) -> None:
         rng: dict[str, Any] = {"np": self.rng.bit_generator.state, "torch": torch.get_rng_state()}
         if torch.cuda.is_available():
             rng["cuda"] = torch.cuda.get_rng_state_all()
         torch.save({
-            "nets": {k: mod.state_dict() for k, mod in zip(self.MODULE_NAMES, self.modules())},
-            "opts": {k: o.state_dict() for k, o in (("model", self.opt_model), ("ens", self.opt_ens),
-                                                    ("actor", self.opt_actor), ("critic", self.opt_critic))},
+            "nets": {k: mod.state_dict() for k, mod in self._named()},
+            "opts": {k: o.state_dict() for k, o in self._opts()},
             "state": {"h": self.h, "z": self.z, "prev_action": self.prev_action, "first": self.first,
                       "updates": self.updates, "env_steps": self.env_steps, "ticks": self.ticks,
                       "n_vocal": self.n_vocal, "inner_tok": self.inner_tok,
@@ -812,11 +1089,12 @@ class LearningAgent:
 
     def load(self, path: Path, store: Path | None = None) -> None:
         d = torch.load(path / "brain.pt", map_location=self.device, weights_only=False)
-        for k, mod in zip(self.MODULE_NAMES, self.modules()):
-            mod.load_state_dict(d["nets"][k])
-        for k, o in (("model", self.opt_model), ("ens", self.opt_ens), ("actor", self.opt_actor),
-                     ("critic", self.opt_critic)):
-            o.load_state_dict(d["opts"][k])
+        for k, mod in self._named():
+            if k in d["nets"]:  # a checkpoint from before Phase 5 has no "meta": those heads start fresh
+                mod.load_state_dict(d["nets"][k])
+        for k, o in self._opts():
+            if k in d["opts"]:
+                o.load_state_dict(d["opts"][k])
         s = d["state"]
         self.h, self.z, self.prev_action = s["h"], s["z"], s["prev_action"]
         self.first, self.updates, self.env_steps, self.ticks = s["first"], s["updates"], s["env_steps"], s["ticks"]
@@ -841,7 +1119,7 @@ class LearningAgent:
     def snapshot(self) -> dict[str, Any]:
         return {"updates": self.updates, "replay": len(self.replay), "env_steps": self.env_steps,
                 "params": self.n_params(), "progress": self.progress,
-                "tokens": list(TOKEN_NAMES), "salience": self.last_sal[0].tolist(),
+                "tokens": list(self.token_names), "salience": self.last_sal[0].tolist(),
                 "attention": self.last_attn[0].tolist() if self.ws is not None else None,
                 "slot_sim": self.slot_similarity(),
                 "recall_sim": float(self.sim_now[0]), "concept": int(self.concept_now[0]),
@@ -849,4 +1127,23 @@ class LearningAgent:
                 "idle": bool(self.idle[0]), "daydreams": self.n_daydreams,
                 "inner_voice": int(self.inner_tok[0]), "inner_active": self.inner_active, "n_vocal": self.n_vocal,
                 "self_pred": {k: float(v[0]) for k, v in self.self_pred.items()},
-                "metrics": {k: v for k, v in self.last_metrics.items() if k.startswith(("wm/", "ac/", "lang/"))}}
+                "metrics": {k: v for k, v in self.last_metrics.items() if k.startswith(("wm/", "ac/", "lang/"))},
+                "meta": self.meta_snapshot()}
+
+    def meta_snapshot(self) -> dict[str, Any]:
+        """Phase 5 panel data for body 0 (indicators, never evidence of consciousness)."""
+        out: dict[str, Any] = {"metrics": {**self.meta_train, **self.meta_metrics()}}
+        if self.meta is not None and self.meta.has("conf"):
+            out["confidence"] = float(self.last_conf[0])
+        if self.use_ast:
+            out["ast_pred"] = self.last_ast[0].tolist()
+            out["ast_text"] = self.attention_description(0)
+        if self.meta is not None and self.meta.has("reality"):
+            r = self.last_reality[0]
+            out["reality"] = {"now_percept": float(r[0]), "recall_memory": None if np.isnan(r[1]) else float(r[1])}
+        if self.meta is not None and self.meta.has("agency"):
+            out["agency"] = float(self.last_agency[0])
+        if self.ign is not None:
+            out["ign_share"] = float(self.last_share[0])
+            out["ign_counts"] = dict(zip(self.token_names, self.ign.count.tolist()))
+        return out
