@@ -24,7 +24,10 @@ pinned arousal, collapsed workspace slots and uniform reflex inhibition; see `do
 SIGTERM handling, parallel childhood worlds and a compute panel; on Colab use
 `notebooks/run_mind.ipynb`. Phase 3 added the observatory: a separate, read-only process with a
 god view, follow cam, map, the agent's own eyes, overlays, replay, an event feed, captions and a delayed
-spectator page (http://127.0.0.1:8766 while a life runs with the dashboard). Whether learning beats reflexes alone has **not been demonstrated yet**.
+spectator page (http://127.0.0.1:8766 while a life runs with the dashboard). Phase 4 made the body
+data-driven (`bridge/bodies/`) and added an infant body (Stage B: stereo foveated eyes, two ears, hands
+with grasp synergies, interoception, a voice that costs breath) with gated stages; run it with
+`--config configs/infant.yaml`. Whether learning beats reflexes alone has **not been demonstrated yet**.
 
 ## Quick start
 ```bash
@@ -33,6 +36,7 @@ make test       # fast tests (CPU only)
 python -m brain.cli life --steps 2000          # a life in real time; dashboard :8765, observatory :8766
 python -m brain.cli childhood --steps 20000    # headless, accelerated, 4 bodies
 python -m brain.cli childhood --config configs/cpu.yaml   # small brain for CPU-only machines
+python -m brain.cli childhood --config configs/infant.yaml # the infant body (Stage B)
 python -m evals.run --run <run-id>             # developmental benchmarks
 python -m evals.ablate --steps 20000           # ablation comparison
 python -m brain.cli kill --run latest          # kill switch

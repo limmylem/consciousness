@@ -26,11 +26,27 @@ novelty         visual change on one side of the view -> turn toward it, approac
 babbling        structured random exploration: Ornstein-Uhlenbeck motor noise + syllable babble
 cry             strong hunger/thirst/pain/cold/loneliness -> vocalise (extra prior, see DECISIONS D-009)
 sleep_need      sleep pressure above sleep_force_at -> sleep (hard override)
+
+Infant body (Stage B/C, bridge/bodies/infant.json): the same machinery on the infant's action labels.
+startle         Moro: a loud sudden sound or a sudden head drop (vestibular, e.g. a fall) -> both arms
+                fling out and up with open hands; as the activation fades the arms come back
+pain_withdrawal fresh pain (nociceptive skin channel or rising damage) -> pull the arms and legs in
+mouth           suck: sweet or milk taste, or something at the mouth while hungry -> suck
+rooting         a touch on one cheek -> turn the head toward it and suck
+grasp           palmar grasp: a touch on the palm -> power grip with that hand
+orienting       loud or voice-like sound -> turn head and eyes toward the earlier/louder ear
+novelty         visual change on one side of the wide (peripheral) view -> look toward it
+babbling        Ornstein-Uhlenbeck noise on every joint target + syllable babble
+cry, sleep_need as above
+stepping        stub for Stage D (off): feet on a surface while held upright -> alternating steps.
+                Nothing holds the infant upright before Stage D, so it never fires yet.
 """
 
 from __future__ import annotations
 
 import numpy as np
+
+from bridge.schema import BodySpec, load_body
 
 from .config import BrainstemCfg
 from .drives import IDX
@@ -49,21 +65,46 @@ MASKS = {
     "novelty": [FWD, TURN],
     "babbling": list(range(7)),
 }
+INFANT_REFLEXES = ("startle", "pain_withdrawal", "mouth", "rooting", "grasp", "orienting", "novelty", "babbling",
+                   "cry", "sleep_need", "stepping")
+INFANT_MASKS = {  # reflex -> continuous action labels it drives
+    "startle": ["arm_l_yaw", "arm_l_pitch", "arm_l_elbow", "arm_r_yaw", "arm_r_pitch", "arm_r_elbow",
+                "open_l", "open_r", "power_l", "power_r", "pinch_l", "pinch_r"],
+    "pain_withdrawal": ["arm_l_elbow", "arm_r_elbow", "arm_l_pitch", "arm_r_pitch", "leg_l", "leg_r"],
+    "mouth": ["mouth"],
+    "rooting": ["head_yaw", "mouth"],
+    "grasp": ["power_l", "power_r", "open_l", "open_r"],
+    "orienting": ["head_yaw", "gaze_yaw"],
+    "novelty": ["head_yaw", "gaze_yaw"],
+    "stepping": ["leg_l", "leg_r"],
+}
 
 
 class Brainstem:
-    def __init__(self, cfg: BrainstemCfg, B: int, rng: np.random.Generator):
+    def __init__(self, cfg: BrainstemCfg, B: int, rng: np.random.Generator, spec: BodySpec | None = None):
         self.cfg = cfg
         self.B = B
         self.rng = rng
-        self.beta = {r: 1.0 for r in REFLEXES}
+        self.spec = spec or load_body("stage_a")
+        self.infant = self.spec.name == "infant"
+        self.nc = self.spec.n_cont
+        if self.infant:
+            self.reflexes: tuple[str, ...] = INFANT_REFLEXES
+            self.masks = {r: [self.spec.act(lbl) for lbl in dims] for r, dims in INFANT_MASKS.items()}
+            self.masks["babbling"] = list(range(self.nc))
+        else:
+            self.reflexes, self.masks = REFLEXES, MASKS
+        self.inhibitable = tuple(r for r in self.reflexes if r != "sleep_need")
+        self.beta = {r: 1.0 for r in self.reflexes}
         self.competence = 0.0  # mean over inhibitable reflexes (kept for logs and old checkpoints)
-        self.competence_r = {r: 0.0 for r in INHIBITABLE}
-        self.evals_r = {r: 0 for r in INHIBITABLE}
+        self.competence_r = {r: 0.0 for r in self.inhibitable}
+        self.evals_r = {r: 0 for r in self.inhibitable}
         self.prev_loud = np.zeros(B, np.float32)
         self.prev_damage = np.zeros(B, np.float32)
+        self.prev_pain = np.zeros(B, np.float32)
         self.startle_t = np.zeros(B, np.float32)
-        self.ou = np.zeros((B, 7), np.float32)
+        self.step_ph = np.zeros(B, np.float32)
+        self.ou = np.zeros((B, self.nc), np.float32)
         self.prev_small: np.ndarray | None = None
         self.last_activation: dict[str, np.ndarray] = {}
 
@@ -73,7 +114,9 @@ class Brainstem:
     # ------------------------------------------------------------------
     def propose(self, obs: dict[str, np.ndarray], drives: np.ndarray, dt: float
                 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray, np.ndarray]:
-        """Returns (proposals (B,7) per reflex, activations (B,) per reflex, vocal (B,), sleep (B,))."""
+        """Returns (proposals (B,n_cont) per reflex, activations (B,) per reflex, vocal (B,), sleep (B,))."""
+        if self.infant:
+            return self._propose_infant(obs, drives, dt)
         B, c = self.B, self.cfg
         prop: dict[str, np.ndarray] = {}
         act: dict[str, np.ndarray] = {}
@@ -141,6 +184,132 @@ class Brainstem:
         prop["babbling"], act["babbling"] = np.tanh(self.ou), np.ones(B, np.float32)
 
         # discrete heads: cry and babble vocalisation, sleep pressure
+        vocal, sleep = self._discrete(act, drives, intero, hunger, thirst, dmg)
+
+        self.prev_loud = loud.copy()
+        self.prev_damage = dmg.copy()
+        for r in self.reflexes:
+            if not self.enabled(r):
+                act[r] = np.zeros(B, np.float32)
+        self.last_activation = act
+        return prop, act, vocal, sleep
+
+    # ------------------------------------------------------------------
+    def _propose_infant(self, obs: dict[str, np.ndarray], drives: np.ndarray, dt: float
+                        ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray, np.ndarray]:
+        B, c, sp, nc = self.B, self.cfg, self.spec, self.nc
+        A = sp.act
+        T = lambda lbl: obs["touch"][:, sp.idx("touch", lbl)]  # noqa: E731
+        prop: dict[str, np.ndarray] = {}
+        act: dict[str, np.ndarray] = {}
+        touch, chem, intero, adir = obs["touch"], obs["chem"], obs["intero"], obs["audio_dir"]
+        loud, itd = adir[:, 2], adir[:, 0]
+        head = obs["proprio"][:, sp.idx("proprio", "q_head_yaw")]  # same [-1,1] scale as the head_yaw action
+
+        def blank() -> np.ndarray:
+            return np.zeros((B, nc), np.float32)
+
+        # startle (Moro): loud onset or a sudden head drop
+        onset = (loud - self.prev_loud > 0.25) & (loud > c.startle_loudness)
+        drop = np.abs(obs["vestib"][:, sp.idx("vestib", "omega_pitch")]) > 0.8
+        self.startle_t = np.where(onset | drop, 1.0, np.maximum(self.startle_t - dt / 0.75, 0.0)).astype(np.float32)
+        p = blank()
+        for s in ("l", "r"):
+            p[:, A(f"arm_{s}_yaw")] = 1.0
+            p[:, A(f"arm_{s}_pitch")] = 0.6
+            p[:, A(f"arm_{s}_elbow")] = -1.0
+            p[:, A(f"open_{s}")] = 1.0
+            p[:, A(f"power_{s}")] = -1.0
+            p[:, A(f"pinch_{s}")] = -1.0
+        prop["startle"], act["startle"] = p, self.startle_t.copy()
+
+        # pain withdrawal: fresh pain or damage -> limbs in
+        dmg, pain = intero[:, 3], T("pain")
+        fresh = np.clip(np.maximum((dmg - self.prev_damage) * 40.0, (pain - self.prev_pain) * 3.0), 0.0, 1.0)
+        p = blank()
+        for s in ("l", "r"):
+            p[:, A(f"arm_{s}_elbow")] = 1.0
+            p[:, A(f"arm_{s}_pitch")] = -0.3
+            p[:, A(f"leg_{s}")] = 1.0
+        prop["pain_withdrawal"], act["pain_withdrawal"] = p, fresh.astype(np.float32)
+
+        # suck
+        thirst, hunger = drives[:, IDX["thirst"]], drives[:, IDX["hunger"]]
+        p = blank()
+        p[:, A("mouth")] = 1.0
+        at_mouth = (touch[:, 0] > 0.5) & (chem[:, 0] > 0.3)
+        a_suck = np.max(np.stack([chem[:, 3], at_mouth * np.clip(0.5 + np.maximum(hunger, thirst), 0, 1),
+                                  chem[:, 5] * (thirst > 0.3)]), 0)
+        prop["mouth"], act["mouth"] = p, np.clip(a_suck, 0, 1).astype(np.float32)
+
+        # rooting: a touched cheek turns the head toward it
+        cl, cr = T("cheek_l"), T("cheek_r")
+        p = blank()
+        p[:, A("head_yaw")] = np.where(cl >= cr, 0.85, -0.85)  # + = turn left
+        p[:, A("mouth")] = 1.0
+        prop["rooting"], act["rooting"] = p, (np.maximum(cl, cr) >= 0.5).astype(np.float32) * (touch[:, 0] < 0.5)
+
+        # palmar grasp
+        hl, hr = T("hand_l"), T("hand_r")
+        p = blank()
+        p[:, A("power_l")] = np.where(hl >= 0.4, 1.0, 0.0)
+        p[:, A("power_r")] = np.where(hr >= 0.4, 1.0, 0.0)
+        p[:, A("open_l")] = np.where(hl >= 0.4, -1.0, 0.0)
+        p[:, A("open_r")] = np.where(hr >= 0.4, -1.0, 0.0)
+        prop["grasp"], act["grasp"] = p, (np.maximum(hl, hr) >= 0.4).astype(np.float32)
+
+        # orienting: head and eyes toward the ear that hears it first/louder
+        p = blank()
+        p[:, A("head_yaw")] = np.clip(head + 0.8 * itd, -1, 1)
+        p[:, A("gaze_yaw")] = np.clip(1.5 * itd, -1, 1)
+        orient = np.clip((loud - 0.25) * 2.0, 0, 1) * (1 - self.startle_t)
+        prop["orienting"], act["orienting"] = p, orient.astype(np.float32)
+
+        # novelty: change in the wide view, left vs right half
+        wide = sp.wide_view(obs["vision"])
+        k = wide.shape[1] // 8
+        small = wide[:, : 8 * k, : 8 * k].reshape(B, 8, k, 8, k, 3).mean(axis=(2, 4, 5)) / 255.0
+        p = blank()
+        nov = np.zeros(B, np.float32)
+        if self.prev_small is not None:
+            diff = np.abs(small - self.prev_small)
+            left, right = diff[:, :, :4].mean((1, 2)), diff[:, :, 4:].mean((1, 2))
+            side = np.clip((left - right) * 20.0, -1, 1)
+            p[:, A("head_yaw")] = np.clip(head + 0.5 * side, -1, 1)
+            p[:, A("gaze_yaw")] = side
+            moving = np.abs(obs["proprio"][:, 6]) + np.abs(obs["proprio"][:, 4])
+            nov = np.clip((left + right) * 10.0 - moving, 0, 1) * drives[:, IDX["curiosity"]] * 2
+        self.prev_small = small
+        prop["novelty"], act["novelty"] = p, np.clip(nov, 0, 1).astype(np.float32)
+
+        # stepping (stub for Stage D): only while held upright with the feet on a surface. Nothing holds
+        # the infant upright before Stage D, so the activation is zero.
+        self.step_ph = (self.step_ph + 2 * np.pi * 1.0 * dt) % (2 * np.pi)
+        p = blank()
+        p[:, A("leg_l")] = np.sin(self.step_ph)
+        p[:, A("leg_r")] = -np.sin(self.step_ph)
+        held_upright = np.zeros(B, np.float32)
+        prop["stepping"], act["stepping"] = p, held_upright * (T("feet") > 0.5)
+
+        # babbling
+        self.ou += c.babble_theta * (-self.ou) + c.babble_sigma * np.sqrt(c.babble_theta) * \
+            self.rng.standard_normal((B, nc)).astype(np.float32)
+        prop["babbling"], act["babbling"] = np.tanh(self.ou), np.ones(B, np.float32)
+
+        vocal, sleep = self._discrete(act, drives, intero, hunger, thirst, dmg)
+        self.prev_loud = loud.copy()
+        self.prev_damage = dmg.copy()
+        self.prev_pain = pain.copy()
+        for r in self.reflexes:
+            if not self.enabled(r):
+                act[r] = np.zeros(B, np.float32)
+        self.last_activation = act
+        return prop, act, vocal, sleep
+
+    def _discrete(self, act: dict[str, np.ndarray], drives: np.ndarray, intero: np.ndarray, hunger: np.ndarray,
+                  thirst: np.ndarray, dmg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Cry, babble vocalisation and sleep pressure (same for every body)."""
+        B, c = self.B, self.cfg
         distress = np.max(np.stack([hunger, thirst, dmg, drives[:, IDX["temperature"]],
                                       drives[:, IDX["social_need"]]]), 0)
         act["cry"] = np.clip((distress - 0.55) * 3.0, 0, 1)
@@ -157,26 +326,19 @@ class Brainstem:
                              bab, vocal)
         sleep = (act["sleep_need"] > 0.5).astype(np.int64) if self.enabled("sleep_need") \
             else np.zeros(B, np.int64)
-
-        self.prev_loud = loud.copy()
-        self.prev_damage = dmg.copy()
-        for r in REFLEXES:
-            if not self.enabled(r):
-                act[r] = np.zeros(B, np.float32)
-        self.last_activation = act
-        return prop, act, vocal, sleep
+        return vocal, sleep
 
     # ------------------------------------------------------------------
     def blend(self, a_policy: np.ndarray, prop: dict[str, np.ndarray], act: dict[str, np.ndarray]
               ) -> tuple[np.ndarray, np.ndarray]:
-        """Blend reflex proposals into policy actions. Returns (actions (B,7), weight (B,7))."""
-        B = a_policy.shape[0]
-        num = np.zeros((B, 7), np.float32)
-        den = np.zeros((B, 7), np.float32)
-        wmax = np.zeros((B, 7), np.float32)
-        for r, dims in MASKS.items():
+        """Blend reflex proposals into policy actions. Returns (actions (B,n_cont), weight (B,n_cont))."""
+        B, nc = a_policy.shape[0], self.nc
+        num = np.zeros((B, nc), np.float32)
+        den = np.zeros((B, nc), np.float32)
+        wmax = np.zeros((B, nc), np.float32)
+        for r, dims in self.masks.items():
             w = (act[r] * self.beta[r])[:, None]
-            m = np.zeros(7, np.float32)
+            m = np.zeros(nc, np.float32)
             m[dims] = 1.0
             num += w * m * prop[r]
             den += w * m
@@ -187,13 +349,13 @@ class Brainstem:
 
     def mean_blend(self) -> float:
         """The headline reflex-integration metric: mean beta over the motor reflexes."""
-        return float(np.mean([self.beta[r] for r in MASKS]))
+        return float(np.mean([self.beta[r] for r in self.masks]))
 
     def reflex_override(self, r: str, prop: dict[str, np.ndarray]) -> tuple[list[int], np.ndarray | None, int]:
-        """What reflex r does: (motor dims it sets, their values (B,7) or None, vocal token or -1)."""
+        """What reflex r does: (motor dims it sets, their values (B,n_cont) or None, vocal token or -1)."""
         if r == "cry":
             return [], None, 4  # "ma"
-        return MASKS[r], prop[r], -1
+        return self.masks[r], prop[r], -1
 
     def update_competence(self, outcomes: dict[str, np.ndarray] | np.ndarray) -> None:
         """outcomes[r]: per body 1 (learned at least as good as reflex r), 0 (worse), or NaN (r was not
@@ -204,11 +366,11 @@ class Brainstem:
         if not c.inhibition:
             return
         if not isinstance(outcomes, dict):
-            outcomes = {r: np.asarray(outcomes, np.float64) for r in INHIBITABLE}
+            outcomes = {r: np.asarray(outcomes, np.float64) for r in self.inhibitable}
         elif not c.per_reflex:  # ablation: pool all evidence into one competence shared by every reflex
             pooled = np.concatenate([np.asarray(v, np.float64).ravel() for v in outcomes.values()] or [np.zeros(0)])
-            outcomes = {r: pooled for r in INHIBITABLE}
-        for r in INHIBITABLE:
+            outcomes = {r: pooled for r in self.inhibitable}
+        for r in self.inhibitable:
             o = np.asarray(outcomes.get(r, []), np.float64)
             o = o[np.isfinite(o)]
             for v in o:
@@ -217,7 +379,7 @@ class Brainstem:
             comp = self.effective_competence(r)
             floor = c.beta_min_safety if r in SAFETY else c.beta_min
             self.beta[r] = max(floor, 1.0 - comp)
-        self.competence = float(np.mean([self.effective_competence(r) for r in INHIBITABLE]))
+        self.competence = float(np.mean([self.effective_competence(r) for r in self.inhibitable]))
 
     def effective_competence(self, r: str) -> float:
         """Competence above chance, in [0, 1]; 0 until enough evaluations exist."""
@@ -230,13 +392,15 @@ class Brainstem:
         self.prev_loud[b] = 0
         self.prev_damage[b] = 0
         self.startle_t[b] = 0
+        self.prev_pain[b] = 0
         self.ou[b] = 0
 
     def state_dict(self) -> dict:
         return {"beta": self.beta, "competence": self.competence, "ou": self.ou.tolist(),
                 "competence_r": self.competence_r, "evals_r": self.evals_r,
                 "prev_loud": self.prev_loud.tolist(), "prev_damage": self.prev_damage.tolist(),
-                "startle_t": self.startle_t.tolist(),
+                "startle_t": self.startle_t.tolist(), "prev_pain": self.prev_pain.tolist(),
+                "step_ph": self.step_ph.tolist(),
                 "prev_small": None if self.prev_small is None else self.prev_small.tolist()}
 
     def load_state_dict(self, d: dict) -> None:
@@ -246,7 +410,7 @@ class Brainstem:
         if "competence_r" in d:
             self.competence_r.update({k: float(v) for k, v in d["competence_r"].items()})
             self.evals_r.update({k: int(v) for k, v in d["evals_r"].items()})
-        for k in ("prev_loud", "prev_damage", "startle_t"):  # absent in old checkpoints
+        for k in ("prev_loud", "prev_damage", "startle_t", "prev_pain", "step_ph"):  # absent in old checkpoints
             if k in d:
                 setattr(self, k, np.asarray(d[k], np.float32))
         if d.get("prev_small") is not None:

@@ -12,14 +12,23 @@ import torch.nn.functional as F
 from torch import nn
 from torch.distributions import Bernoulli, Categorical, Normal, kl_divergence
 
+from bridge.schema import BodySpec, load_body
+
 from .clocks import N_TIME_FEATURES
 from .config import ModelCfg
 from .drives import NAMES as DRIVE_NAMES
 from .memory import N_ACT
 
-VEC_DIMS = {"audio": 4 * 16 + 3, "touch": 7, "proprio": 12, "chem": 7, "intero": 6,
-            "time": 1 + N_TIME_FEATURES}
-DECODE_VEC = ("audio", "touch", "proprio", "chem", "intero")
+STAGE_A = load_body("stage_a")
+
+
+def vec_dims(spec: BodySpec = STAGE_A) -> dict[str, int]:
+    """Input width of every non-vision token for a body (time = skin light + time features)."""
+    return {**spec.token_dims(), "time": 1 + N_TIME_FEATURES}
+
+
+VEC_DIMS = vec_dims()  # Stage A
+DECODE_VEC = STAGE_A.decode
 TOKENS = ("vision", *VEC_DIMS)
 N_CTX = len(DRIVE_NAMES) + N_TIME_FEATURES
 
@@ -42,25 +51,29 @@ def symexp(x: torch.Tensor) -> torch.Tensor:
     return torch.sign(x) * torch.expm1(x.abs())
 
 
-def preprocess(obs: dict[str, torch.Tensor], tfeat: torch.Tensor) -> dict[str, torch.Tensor]:
-    """Raw observation tensors (leading dims ...) -> network inputs per modality."""
+def preprocess(obs: dict[str, torch.Tensor], tfeat: torch.Tensor, spec: BodySpec = STAGE_A
+               ) -> dict[str, torch.Tensor]:
+    """Raw observation tensors (leading dims ...) -> network inputs per modality.
+
+    Vision: (..., S, S, 3) -> (..., 3, S, S); a body with several views (..., V, S, S, 3) stacks them
+    as channels, (..., 3V, S, S). Every other token concatenates its fields, flattened."""
     lead = obs["touch"].shape[:-1]
-    return {
-        "vision": obs["vision"].float().div(255.0).sub(0.5).movedim(-1, -3),
-        "audio": torch.cat([obs["audio_spec"].reshape(*lead, 64), obs["audio_dir"]], -1),
-        "touch": obs["touch"],
-        "proprio": obs["proprio"],
-        "chem": obs["chem"],
-        "intero": obs["intero"],
-        "time": torch.cat([obs["time"][..., 1:2], tfeat], -1),
-    }
+    v = obs["vision"].float().div(255.0).sub(0.5).movedim(-1, -3)
+    if spec.views:
+        v = v.flatten(-4, -3)
+    out = {"vision": v}
+    for tok, fields in spec.tokens.items():
+        parts = [obs[f].reshape(*lead, -1) for f in fields]
+        out[tok] = parts[0] if len(parts) == 1 else torch.cat(parts, -1)
+    out["time"] = torch.cat([obs["time"][..., 1:2], tfeat], -1)
+    return out
 
 
 class VisionEncoder(nn.Module):
-    def __init__(self, c: int, out: int, size: int):
+    def __init__(self, c: int, out: int, size: int, in_ch: int = 3):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Conv2d(3, c, 4, 2, 1), nn.SiLU(),
+            nn.Conv2d(in_ch, c, 4, 2, 1), nn.SiLU(),
             nn.Conv2d(c, 2 * c, 4, 2, 1), nn.SiLU(),
             nn.Conv2d(2 * c, 4 * c, 4, 2, 1), nn.SiLU(),
             nn.Conv2d(4 * c, 8 * c, 4, 2, 1), nn.SiLU(),
@@ -74,35 +87,37 @@ class VisionEncoder(nn.Module):
 
 
 class VisionDecoder(nn.Module):
-    def __init__(self, inp: int, c: int, size: int):
+    def __init__(self, inp: int, c: int, size: int, out_ch: int = 3):
         super().__init__()
-        self.c, self.s = c, size // 16
+        self.c, self.s, self.out_ch = c, size // 16, out_ch
         self.fc = nn.Linear(inp, 8 * c * self.s * self.s)
         self.net = nn.Sequential(
             nn.ConvTranspose2d(8 * c, 4 * c, 4, 2, 1), nn.SiLU(),
             nn.ConvTranspose2d(4 * c, 2 * c, 4, 2, 1), nn.SiLU(),
             nn.ConvTranspose2d(2 * c, c, 4, 2, 1), nn.SiLU(),
-            nn.ConvTranspose2d(c, 3, 4, 2, 1),
+            nn.ConvTranspose2d(c, out_ch, 4, 2, 1),
         )
 
     def forward(self, f: torch.Tensor) -> torch.Tensor:
         lead = f.shape[:-1]
         y = self.fc(f.reshape(-1, f.shape[-1])).reshape(-1, 8 * self.c, self.s, self.s)
-        return self.net(y).reshape(*lead, 3, self.s * 16, self.s * 16)
+        return self.net(y).reshape(*lead, self.out_ch, self.s * 16, self.s * 16)
 
 
 class Encoder(nn.Module):
     """One token per sense (for the workspace) and a joint embedding (for the world model)."""
 
-    def __init__(self, cfg: ModelCfg, size: int):
+    def __init__(self, cfg: ModelCfg, size: int, spec: BodySpec = STAGE_A):
         super().__init__()
         d = cfg.d_token
-        self.vision = VisionEncoder(cfg.vision_channels, d, size)
-        self.vec = nn.ModuleDict({k: mlp(n, cfg.hidden // 2, d, 1) for k, n in VEC_DIMS.items()})
-        self.out = nn.Linear(d * len(TOKENS), cfg.embed)
+        dims = vec_dims(spec)
+        self.names = tuple(dims)
+        self.vision = VisionEncoder(cfg.vision_channels, d, size, spec.vision_channels)
+        self.vec = nn.ModuleDict({k: mlp(n, cfg.hidden // 2, d, 1) for k, n in dims.items()})
+        self.out = nn.Linear(d * (1 + len(dims)), cfg.embed)
 
     def forward(self, x: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
-        toks = [self.vision(x["vision"])] + [self.vec[k](x[k]) for k in VEC_DIMS]
+        toks = [self.vision(x["vision"])] + [self.vec[k](x[k]) for k in self.names]
         tokens = torch.stack(toks, -2)  # (..., M, d)
         return tokens, self.out(F.silu(tokens.flatten(-2)))
 
@@ -110,10 +125,10 @@ class Encoder(nn.Module):
 class RSSM(nn.Module):
     """Recurrent state-space model: h' = GRU(h, [z, a]); prior p(z|h); posterior q(z|h, e)."""
 
-    def __init__(self, cfg: ModelCfg, extra_post: int = 0):
+    def __init__(self, cfg: ModelCfg, extra_post: int = 0, n_act: int = N_ACT):
         super().__init__()
         self.deter, self.stoch = cfg.deter, cfg.stoch
-        self.inp = nn.Sequential(nn.Linear(cfg.stoch + N_ACT, cfg.hidden), nn.LayerNorm(cfg.hidden),
+        self.inp = nn.Sequential(nn.Linear(cfg.stoch + n_act, cfg.hidden), nn.LayerNorm(cfg.hidden),
                                  nn.SiLU())
         self.gru = nn.GRUCell(cfg.hidden, cfg.deter)
         self.prior_net = mlp(cfg.deter, cfg.hidden, 2 * cfg.stoch, 1)
@@ -151,17 +166,19 @@ def kl_loss(post: Normal, prior: Normal, free: float, balance: float = 0.8
 
 
 class Decoders(nn.Module):
-    def __init__(self, cfg: ModelCfg, feat: int, size: int):
+    def __init__(self, cfg: ModelCfg, feat: int, size: int, spec: BodySpec = STAGE_A):
         super().__init__()
-        self.vision = VisionDecoder(feat, cfg.vision_channels, size)
-        self.vec = nn.ModuleDict({k: mlp(feat, cfg.hidden, VEC_DIMS[k], 2) for k in DECODE_VEC})
+        dims = vec_dims(spec)
+        self.names = spec.decode
+        self.vision = VisionDecoder(feat, cfg.vision_channels, size, spec.vision_channels)
+        self.vec = nn.ModuleDict({k: mlp(feat, cfg.hidden, dims[k], 2) for k in self.names})
         self.reward = mlp(feat, cfg.hidden, 1, 2)
         self.cont = mlp(feat, cfg.hidden, 1, 2)
 
     def recon_errors(self, f: torch.Tensor, x: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Per-modality squared error, shape (...) each (summed over the modality's dims)."""
         out = {"vision": (self.vision(f) - x["vision"]).pow(2).sum((-3, -2, -1))}
-        for k in DECODE_VEC:
+        for k in self.names:
             out[k] = (self.vec[k](f) - x[k]).pow(2).sum(-1)
         return out
 
@@ -169,9 +186,9 @@ class Decoders(nn.Module):
 class Ensemble(nn.Module):
     """K one-step predictors of the next embedding; their disagreement is the curiosity signal."""
 
-    def __init__(self, k: int, feat: int, embed: int, hidden: int):
+    def __init__(self, k: int, feat: int, embed: int, hidden: int, n_act: int = N_ACT):
         super().__init__()
-        self.members = nn.ModuleList([mlp(feat + N_ACT, hidden, embed, 2) for _ in range(k)])
+        self.members = nn.ModuleList([mlp(feat + n_act, hidden, embed, 2) for _ in range(k)])
 
     def forward(self, f: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
         x = torch.cat([f, a], -1)
@@ -182,14 +199,15 @@ class Ensemble(nn.Module):
 
 
 class Actor(nn.Module):
-    """tanh-Gaussian for the 7 continuous dims, categorical vocalisation, Bernoulli sleep."""
+    """tanh-Gaussian for the continuous dims (7 for Stage A), categorical vocalisation, Bernoulli sleep."""
 
-    def __init__(self, inp: int, hidden: int):
+    def __init__(self, inp: int, hidden: int, n_cont: int = 7, n_vocal: int = 13):
         super().__init__()
+        self.n_vocal = n_vocal
         self.trunk = mlp(inp, hidden, hidden, 2)
-        self.mean = nn.Linear(hidden, 7)
-        self.std = nn.Linear(hidden, 7)
-        self.vocal = nn.Linear(hidden, 13)
+        self.mean = nn.Linear(hidden, n_cont)
+        self.std = nn.Linear(hidden, n_cont)
+        self.vocal = nn.Linear(hidden, n_vocal)
         self.sleep = nn.Linear(hidden, 1)
         with torch.no_grad():  # start quiet and awake: silence and no sleep are the default
             self.vocal.bias.zero_()
@@ -211,7 +229,7 @@ class Actor(nn.Module):
         cont = torch.tanh(raw)
         voc = v.sample()
         slp = s.sample()
-        a = torch.cat([cont, F.one_hot(voc, 13).float(), slp[..., None]], -1)
+        a = torch.cat([cont, F.one_hot(voc, self.n_vocal).float(), slp[..., None]], -1)
         logp_disc = v.log_prob(voc) + s.log_prob(slp)
         ent = n.entropy().sum(-1) + v.entropy() + s.entropy()
         return a, {"cont": cont, "vocal": voc, "sleep": slp, "logp_disc": logp_disc, "entropy": ent,

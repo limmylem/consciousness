@@ -13,7 +13,7 @@ from .governor import Governor
 
 @dataclass
 class AgentOut:
-    cont: np.ndarray  # (B, 7) in [-1, 1]
+    cont: np.ndarray  # (B, n_cont) in [-1, 1] (7 for Stage A)
     vocal: np.ndarray  # (B,) int
     sleep: np.ndarray  # (B,) int
     info: dict[str, np.ndarray] = field(default_factory=dict)  # per-body signals (surprise, ...)
@@ -24,7 +24,7 @@ class Transition:
     """One step for B bodies, after the action. All arrays batch-first."""
 
     obs: dict[str, np.ndarray]  # observation the action was chosen from
-    action: np.ndarray  # (B, 7) executed (blended) action
+    action: np.ndarray  # (B, n_cont) executed (blended) action
     vocal: np.ndarray
     sleep: np.ndarray
     reward: np.ndarray  # (B,) homeostatic + social reward (curiosity is added inside the brain)
@@ -33,7 +33,7 @@ class Transition:
     tfeat: np.ndarray  # (B, F) time features before the step
     world_t: np.ndarray
     real_t: float
-    reflex_weight: np.ndarray  # (B, 7) how much of each action dim came from reflexes
+    reflex_weight: np.ndarray  # (B, n_cont) how much of each action dim came from reflexes
     next_obs: dict[str, np.ndarray] | None = None  # observation after the step (used on death)
 
 
@@ -53,12 +53,12 @@ class Agent(Protocol):
 class NullAgent:
     """No learning: the policy outputs zeros, so the brainstem drives the body (M4 baseline)."""
 
-    def __init__(self, B: int):
-        self.B = B
+    def __init__(self, B: int, n_cont: int = 7):
+        self.B, self.n_cont = B, n_cont
 
     def act(self, obs, drives, tfeat) -> AgentOut:
         z = np.zeros(self.B, np.int64)
-        return AgentOut(np.zeros((self.B, 7), np.float32), z, z.copy(),
+        return AgentOut(np.zeros((self.B, self.n_cont), np.float32), z, z.copy(),
                         {"surprise": np.zeros(self.B, np.float32), "progress": np.zeros(self.B, np.float32)})
 
     def observe(self, tr: Transition) -> None:

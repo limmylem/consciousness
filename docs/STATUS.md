@@ -1,6 +1,6 @@
 # MIND — current status
 
-Last updated: 2026-12-10, after Phase 3 of the upgrade (the observatory).
+Last updated: 2026-12-11, during Phase 4 of the upgrade (the human body, Stage B).
 Keep this file current; it is the map of what exists, what is stubbed and how the parts connect.
 
 MIND is a developmental learning agent with simulated drives. Nothing here claims that it is
@@ -10,8 +10,11 @@ conscious or sentient.
 
 ```
 simworld.World  (numpy 2.5D ray-caster, physics, physiology, caregiver NPC, day/night, weather)
-   │  obs dict per bridge/schema.json (vision 64×64×3 u8, audio, touch, proprio, chem, intero, time,
-   │  plus events/debug that never reach the networks)
+   │  obs dict per the body spec (bridge/bodies/<name>.json): Stage A = vision 64×64×3 u8, audio,
+   │  touch, proprio, chem, intero, time; infant = 4 foveated stereo views, binaural audio, 16 touch
+   │  zones, 70 joint senses, vestibular, 15 intero channels, eyelids. events/debug never reach the networks
+simworld.InfantWorld (simworld/infant.py, world.body.name = infant): kinematic 42-joint infant,
+   │  grasp synergies, falls, physiology/arousal, voice with breath cost, Stage C rolling/crawling
    ▼
 brain.env.Env ── InProcessEnv (same process; default, used by tests and childhood mode)
              ├─ WorkerEnv    (world.parallel=process: worlds in spawned worker processes, stepped together)
@@ -56,6 +59,8 @@ make setup                                   # .venv + editable install (needs t
 make test                                    # fast tests, CPU only
 python -m brain.cli life --steps 2000        # real-time life with the dashboard on 127.0.0.1:8765
 python -m brain.cli childhood --config configs/cpu.yaml --steps 20000   # headless, 4 bodies
+python -m brain.cli childhood --config configs/infant.yaml --steps 50000 # the Stage B infant body
+python -m evals.ablate --config configs/infant.yaml --steps 20000        # infant sense/prior ablations
 python -m evals.run --run <run-id>           # benchmark suite on a life
 python -m evals.ablate --steps 20000         # ablation table
 make world-server                            # simworld over the websocket bridge (port 8770)
@@ -73,7 +78,7 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 
 | Part | Status | Notes |
 |---|---|---|
-| Bridge protocol (`bridge/`) | done | schema.json with protocol_version 2, msgpack/JSON, hash check |
+| Bridge protocol (`bridge/`) | done; v3 in Phase 4 | protocol 3 with body specs (`bridge/bodies/`) and a body hash; v2 clients get Stage A (D-037) |
 | World (`simworld/`) | done | 2.5D, Python only (Godot dropped, D-001). No headless GPU rendering is involved |
 | Senses | done | vision, audio + direction, touch (7), proprio, smell/taste, intero, time |
 | Mortality and rebirth | done | D-005 |
@@ -97,13 +102,20 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 | Colab notebook, Drive checkpoints, resume test | done (Phase 2); notebook untested on Colab | kill/resume tests: SIGTERM loses nothing, SIGKILL loses ≤ the interval |
 | Childhood mode parallel worlds | done (Phase 2) | `world.parallel: process` (default serial, see D-031); time multiplier honoured; steps/s, ETA, GPU, RAM in the compute panel |
 | Observatory (god view, replay, event feed) | done (Phase 3) | separate process, replica renderer (D-033), one-way queue (D-034), timeline with cap and bookmarks, fork from retained checkpoints (D-035), events, narrator, notifications, delayed spectator (D-036). Not yet used on Colab |
-| Human body (Stage B), body spec, bridge v3 | missing | Phase 4 |
+| Human body, Stage B (infant) | done (Phase 4) | `simworld/infant.py`, `configs/infant.yaml`; stereo foveated eyes with eyelids, binaural ears, 16 touch zones with pain and temperature, vestibular, joint sense, interoception linked to drives, five-finger hands through 3 synergies per hand, voice with breath cost, falls that heal. Kinematic physics (D-038). Every sense has a switch (`world.body.senses`) |
+| Infant priors | done (Phase 4) | rooting, suck, palmar grasp, Moro, pain withdrawal, orienting, novelty, babbling, cry; stepping stub (D-042) |
+| Stage gating, Stage C | done (Phase 4); C is simple | reach-and-grasp gate every 25k steps unlocks C: roll and CPG crawl modulated by the policy (D-043, D-044). Stages D and E are TODO |
 | Consciousness-science indicators | missing | Phase 5. The workspace, self-model and inner voice exist but none is scored |
 | Long run report | missing | Phase 6. No life has been trained long enough to say what it learned |
 
 ## Known problems
 
 * **Learning has not been shown to beat reflexes alone.** No long life exists yet.
+* Infant body (Phase 4): babbling inhibition needs the reflex's value test, and in Phase 1 lives every
+  β except cry stayed near 1, so the policy may barely act in a 50k-step life; the reach-and-grasp
+  result is in docs/reports/phase4.md. The 2.5D renderer draws only the infant's hands of its own
+  body, a lying infant sees sky, head pitch is a shear. The heartbeat phase aliases at dt = 0.25 s.
+  Binaural cues cannot tell front from back. No contact physics (D-038).
 * The default brain (~6.7 M parameters) is slow on CPU: 4.9 body-steps/s with 4 bodies on 4 cores
   (Phase 2 measurement); use `configs/cpu.yaml` for local work. **T4 speed has not been measured** (no GPU
   here); the notebook's speed-test cell measures it.
@@ -145,3 +157,16 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 * Compute panel: steps/s, body-steps/s, world speed, ETA to `run.target_steps`, GPU memory, RAM,
   checkpoint and mirror status. The dashboard's "Checkpoint now" no longer races the life loop.
 * `notebooks/run_mind.ipynb` (D-032).
+
+## Phase 4 changes (summary; details in docs/reports/phase4.md)
+
+* Bodies are data (`bridge/bodies/stage_a.json`, `infant.json`); bridge protocol 3 negotiates the body and
+  still serves v2 clients with Stage A (D-037). Stage A is bit-identical to before Phase 4.
+* The brain is sized from the body spec: stereo foveated views as image channels (D-039), two-ear audio
+  (D-040), the infant's 27 continuous actions (head, eyes, eyelids, arms, 3 hand synergies per hand,
+  mouth, legs, lean, Stage C roll/crawl) and 13 vocal tokens.
+* Interoception linked to drives and an autonomic arousal that sets heart and breathing rate (D-041).
+* Infant priors in the brainstem, each switchable; no reaching prior on purpose (D-042).
+* Reach-and-grasp benchmark against a random-action baseline; stage gate every 25k steps (D-043);
+  Stage C rolling and crawling from rhythmic patterns (D-044).
+* `evals/ablate.py` has an infant table: one variant per sense switch and per prior.

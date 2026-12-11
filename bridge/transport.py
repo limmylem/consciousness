@@ -9,7 +9,7 @@ from websockets.sync.client import connect
 from websockets.sync.server import ServerConnection, serve
 
 from .codec import decode, encode
-from .schema import protocol_version, schema_hash
+from .schema import DEFAULT_BODY, body_hash, compat_versions, protocol_version, schema_hash
 
 
 class BridgeError(RuntimeError):
@@ -31,13 +31,27 @@ class BridgeClient:
             raise BridgeError(reply.get("message", "unknown world error"))
         return reply
 
-    def hello(self, seed: int, config: dict[str, Any]) -> dict[str, Any]:
-        reply = self.request({"type": "hello", "protocol_version": protocol_version(),
-                              "schema_hash": schema_hash(), "seed": seed, "config": config})
-        if reply.get("protocol_version") != protocol_version():
+    def hello(self, seed: int, config: dict[str, Any], body: str = DEFAULT_BODY,
+              protocol: int | None = None) -> dict[str, Any]:
+        """Open a session. `protocol=2` speaks the old protocol (no body; Stage A only), for tests of
+        version negotiation; normally the current version with an explicit body."""
+        pv = protocol or protocol_version()
+        if pv == protocol_version():
+            want = schema_hash()
+            msg = {"type": "hello", "protocol_version": pv, "schema_hash": want, "seed": seed,
+                   "config": config, "body": body, "body_hash": body_hash(body)}
+        elif pv in compat_versions():
+            want = compat_versions()[pv]["schema_hash"]
+            msg = {"type": "hello", "protocol_version": pv, "schema_hash": want, "seed": seed, "config": config}
+        else:
+            raise BridgeError(f"this client cannot speak protocol {pv}")
+        reply = self.request(msg)
+        if reply.get("protocol_version") != pv:
             raise BridgeError(f"protocol mismatch: world {reply.get('protocol_version')}")
-        if reply.get("schema_hash") != schema_hash():
-            raise BridgeError(f"schema mismatch: world {reply.get('schema_hash')} != {schema_hash()}")
+        if reply.get("schema_hash") != want:
+            raise BridgeError(f"schema mismatch: world {reply.get('schema_hash')} != {want}")
+        if pv == protocol_version() and (reply.get("body"), reply.get("body_hash")) != (body, body_hash(body)):
+            raise BridgeError(f"body mismatch: world serves {reply.get('body')} ({reply.get('body_hash')})")
         self.text = "msgpack" not in reply.get("encodings", ["json"])
         return reply
 

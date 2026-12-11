@@ -328,3 +328,96 @@ dashboard; it is off by default (`observatory.discord_webhook: null`) and sends 
 *Spectator*: `/spectator` shows the life `observatory.spectator_delay_s` = 30 s late, with no
 controls. To share it without exposing the controls, set `observatory.spectator_port`, which serves
 only the spectator page and its delayed data. Both bind 127.0.0.1 by default.
+
+## D-037 — Body spec files and bridge protocol v3 with v2 negotiation (Phase 4)
+A body is data: `bridge/bodies/<name>.json` lists its observation fields (shape, dtype, labels), its
+continuous action labels, vocal tokens, workspace token groups, camera views and the action
+dimensions locked per stage. `bridge/schema.py` loads it as a `BodySpec`; the brain's encoders,
+decoders, actor, replay, brainstem masks and dashboard sizes are all derived from the spec, so
+Stage A's constants (21 continuous actions, 13 vocal tokens, 7 touch zones…) are no longer written in
+the brain code. `stage_a.json` was generated from the v2 schema and the old body is unchanged
+(a world hash and a 200-tick life hash with 25 updates are bit-identical to the commit before
+Phase 4). `bridge/schema.json` is protocol 3: the hello names a body and carries its hash; the
+welcome echoes them. A client that sends protocol 2 with the v2 schema hash (from the frozen copy
+`bridge/legacy/schema_v2.json`) gets Stage A and replies in protocol 2, so old clients keep working
+(the user approved this instead of a hard break). A wrong body hash is refused.
+
+## D-038 — Body physics: kinematic joints in simworld, not Godot or MuJoCo (Phase 4)
+The brief asked to test Godot physics for the body and fall back to MuJoCo. Godot was dropped in
+D-001 and simworld is a 2.5D numpy world, so neither a Godot test nor a Godot/MuJoCo split applies.
+The infant is a kinematic body: 42 joints, each following its target with an exact first-order step
+(`joint_tau` 0.12 s), rate limited (`joint_max_speed`) and clipped to its limits; there are no
+contact forces. Balance is a rule: a sitting infant whose centre of mass leans past
+`balance_margin` falls prone or supine, with pain and damage scaled by the impact speed
+(`fall_pain`, `fall_damage`), and damage heals as before, so a fall is never permanent. A 20k-step
+random-action stability test (slow, Stage C so rolling and crawling are included) and the 50k-step
+acceptance life check that it never produces NaN, leaves
+joint limits or loses the body. MuJoCo is deferred to Stage D (standing with a harness), where
+contact dynamics start to matter; Stage B (seated or lying, reaching) does not need it.
+
+## D-039 — Stereo foveated vision as image channels (Phase 4)
+Each eye renders two views: a fovea (`fovea_fov_deg` 30°, full resolution) and a periphery
+(`periph_fov_deg` 120°, rendered at `image_size / periph_downsample` and upscaled). The four views
+(fovea L/R, periphery L/R) are stacked as 12 channels of one image, so the vision encoder only
+changes its first and last layers instead of gaining a second stream. The eyes turn with the
+head plus a shared gaze and a vergence angle (independent horizontally only), and have eyelids; closed-lid views are black and the frame is labelled
+`eyes_closed` by `brain/vision_quality.py`. `configs/infant.yaml` uses 32 px views because four 64 px
+views would make replay 4.8 GiB (S = 32: 1.4 GiB). Limits of the 2.5D renderer: of the infant's own
+body only the hands are drawn; a lying infant sees the sky; head pitch is a vertical shear, not a
+true rotation.
+
+## D-040 — Binaural hearing: time and level differences, no front/back cue (Phase 4)
+Two ears `ear_sep` = 11 cm apart. Each sound reaches each ear with its own delay (ITD) and a head
+shadow on the far ear (ILD, `audio.SHADOW`). `audio_spec` is (2 ears, 4 bands, 16 frames);
+`audio_dir` is [ITD, ILD, loudness]. As in real heads, ITD and ILD do not tell front from back; only
+turning the head does. The ablation (`senses.binaural: false`) gives both ears the same mono mix
+from a single noise draw.
+
+## D-041 — Interoception and arousal (Phase 4)
+The infant body adds heart rate and heartbeat phase, breathing rate and phase, breath reserve,
+stomach fullness and muscle fatigue to Stage A's energy, hydration (thirst), body temperature,
+damage and sleep signals (15 channels). Autonomic arousal is internal and is felt only through heart
+and breathing rate. Arousal rises with pain, loud onsets, falls and crying, decays with
+`arousal_tau` (3× faster under gentle caregiver touch), and drives heart and breathing rate. Links to
+the drives: hunger is scaled by (1 − 0.5·stomach fullness), fatigue is max(sleep pressure, muscle
+fatigue). Milk fills the stomach, which empties into energy over `stomach_empty_s`. Each syllable
+costs `breath_cost` breath; with too little breath the syllable is not voiced (an `out_of_breath`
+event). Limitation: at dt = 0.25 s a 120–160 bpm heartbeat is sampled below its Nyquist rate, so
+the phase channel aliases; the rate channel is exact.
+
+## D-042 — Infant priors in the brainstem; no reaching prior (Phase 4)
+`brain/brainstem.py` gets an infant reflex set, each documented and switchable in
+`brainstem.reflexes`: rooting (turn the head toward a cheek touch), sucking (mouth contact), palmar
+grasp (palm touch closes the power synergy), Moro/startle (loud onset or fast head pitch: arms fling
+out with open hands, and come back as the activation fades), pain withdrawal, orienting (head and eyes toward a sound's ITD), novelty orienting
+(toward the brightest change in the wide periphery), crying, babbling (slow OU noise over all
+continuous dimensions), and a stepping-reflex stub whose activation is always 0 until Stage D.
+Masks are built from action labels, so each reflex owns named dimensions. There is deliberately no
+reaching or hand-to-object reflex: the reach-and-grasp benchmark should measure what is learned, and
+a built-in reach would pass it by construction. The palmar grasp closes the hand on whatever touches
+the palm, so reflexes alone do produce some grasps; the benchmark therefore also reports a
+reflexes-only controller.
+
+## D-043 — Reach-and-grasp benchmark and stage gating (Phase 4)
+`evals/body_benchmarks.py::reach_and_grasp`: a rattle floats 15–27 cm from the nearer shoulder;
+success is holding it for `hold_steps` consecutive steps within `steps`. Controllers: agent,
+reflexes-only, policy-only (brainstem off) and random actions, each on the same seeded toy
+positions. Pass: agent − random ≥ `margin` and a one-sided two-proportion z-test p < `alpha`
+(`configs/benchmarks.yaml`). The episodes run in a fresh world with no caregiver, weather, falls or
+death. `brain/stages.py::StageGate` evaluates every `stages.eval_every_steps` (25k): checkpoint,
+run the benchmark with the global RNGs saved and restored (so the life is unchanged by being
+measured), log a `stage_gate` event, and on a pass send `set_stage C` to every world, which unlocks
+the `roll`, `crawl` and `crawl_turn` dimensions. As a human-requested change to the immutable core
+(the brief asks for gated stages), `evals/body_benchmarks.py` was added to `IMMUTABLE_CORE` and the
+reach-and-grasp thresholds to `configs/benchmarks.yaml`; checksums re-recorded with `make immutable`.
+
+## D-044 — Stage C simple version; D and E documented TODOs (Phase 4)
+Stage C adds innate rhythmic motor patterns that the policy modulates: holding `roll` for 1.5 s
+turns a lying infant between supine and prone; when prone, a central pattern generator alternates
+the limbs and moves the base at `crawl` × `crawl_speed` with `crawl_turn` steering. The policy sets
+the drive and direction, not the limb trajectories. Stage D (standing and walking with a support
+harness removed gradually) and Stage E (full-body skill and tool use) are listed in
+`bridge/bodies/infant.json` (`stages`) as TODO, with the stepping-reflex stub as their hook.
+Caregiver adaptations for the infant: toys on a play mat within reach, milk offered at the cheek
+(rooting) every `caregiver_feed_every_s` when hungry or thirsty, and an awake infant left lying is
+sat up after `caregiver_sit_up_s` in Stage B (in Stage C only when crying).

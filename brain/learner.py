@@ -32,6 +32,8 @@ import torch.nn.functional as F
 from torch import nn
 from torch.distributions import Normal
 
+from bridge.schema import load_body
+
 from .agent import AgentOut, Transition
 from .clocks import N_TIME_FEATURES
 from .config import Config
@@ -71,8 +73,12 @@ class LearningAgent:
         m, t = cfg.model, cfg.train
         self.device = _device(t.device)
         S = cfg.world.image_size
-        self.enc = Encoder(m, S)
-        self.rssm = RSSM(m)
+        self.spec = spec = load_body(cfg.world.body.name)
+        self.obs_fields = ("vision", *spec.vec_fields())
+        self.n_act, self.nc, self.nv = spec.n_act, spec.n_cont, spec.n_vocal
+        self.vis_dims = 4 if spec.views else 3  # trailing dims of one vision observation
+        self.enc = Encoder(m, S, spec)
+        self.rssm = RSSM(m, n_act=spec.n_act)
         feat = self.rssm.feat_dim
         self.feat_dim = feat
         lang = cfg.language
@@ -83,9 +89,9 @@ class LearningAgent:
         w = cfg.workspace
         self.ws = Workspace(m.d_token, w.n_slots, w.heads, m.embed, w.salience_bias, w.ortho_init, w.query_scale) \
             if w.enabled else None
-        self.dec = Decoders(m, feat, S)
-        self.ens = Ensemble(cfg.curiosity.ensemble, feat, m.embed, m.hidden)
-        self.actor = Actor(feat + N_CTX, m.hidden)
+        self.dec = Decoders(m, feat, S, spec)
+        self.ens = Ensemble(cfg.curiosity.ensemble, feat, m.embed, m.hidden, spec.n_act)
+        self.actor = Actor(feat + N_CTX, m.hidden, spec.n_cont, spec.n_vocal)
         self.critic = Critic(feat + N_CTX, m.hidden)
         self.critic_slow = copy.deepcopy(self.critic).requires_grad_(False)
         for mod in self.modules():
@@ -101,13 +107,13 @@ class LearningAgent:
         self.replay = Replay(B, cfg.memory.capacity, S, len(DRIVE_NAMES), N_TIME_FEATURES, self.rng,
                              cfg.memory.priority_alpha, cfg.memory.prioritised,
                              extra={"mem": (feat,), "mem_sim": (), "inner": (), "bright": (), "vis_blank": ()},
-                             chunk=cfg.memory.persist_chunk)
+                             chunk=cfg.memory.persist_chunk, spec=spec)
         if cfg.vision.enabled and cfg.vision.exclude_blank:
             self.replay.exclude_key = "vis_blank"  # blank_error frames never start a replay window
         self.index = LatentIndex(cfg.memory.index_capacity, feat, self.rng)
         self.concepts = Concepts(cfg.memory.concepts, feat, self.rng)
         self.h, self.z = self.rssm.initial(B, self.device)
-        self.prev_action = torch.zeros(B, 21, device=self.device)
+        self.prev_action = torch.zeros(B, self.n_act, device=self.device)
         self.prev_vision: torch.Tensor | None = None
         self.first = np.ones(B, bool)
         self.ticks = 0
@@ -162,7 +168,7 @@ class LearningAgent:
         return t.to(dtype) if dtype is not None else t
 
     def _obs_t(self, obs: dict[str, np.ndarray]) -> dict[str, torch.Tensor]:
-        return {k: self._t(obs[k]) if k == "vision" else self._t(obs[k], torch.float32) for k in OBS_FIELDS}
+        return {k: self._t(obs[k]) if k == "vision" else self._t(obs[k], torch.float32) for k in self.obs_fields}
 
     @property
     def progress(self) -> float:
@@ -213,7 +219,7 @@ class LearningAgent:
         self.last_drives, self.last_tfeat = drives.copy(), tfeat.copy()
         ot = self._obs_t(obs)
         dr, tf = self._t(drives, torch.float32), self._t(tfeat, torch.float32)
-        tokens, e_cat = self.enc(preprocess(ot, tf))
+        tokens, e_cat = self.enc(preprocess(ot, tf, self.spec))
         self.h, prior = self.rssm.img_step(self.h, self.z, self.prev_action)
         self._prior_src = (self.h, prior.mean)  # references only: decoded by observatory_view on request
 
@@ -225,10 +231,10 @@ class LearningAgent:
             self._recall_q = q
         mem, sim = self._t(self.mem_now, torch.float32), self._t(self.sim_now, torch.float32)
         inner = self._t(self.inner_tok)
-        sal = salience(ot, self.prev_vision, dr, sim, tf, self._inner_sal(inner))
+        sal = salience(ot, self.prev_vision, dr, sim, tf, self._inner_sal(inner), self.vis_dims)
         e, attn = self.perceive(tokens, e_cat, self.h, mem, sal, self._gain(dr), inner)
         if cfg.selfmodel.enabled and self.ticks % cfg.selfmodel.every == 0:
-            self._self_predict(torch.cat([self.h, prior.mean], -1), preprocess(ot, tf))
+            self._self_predict(torch.cat([self.h, prior.mean], -1), preprocess(ot, tf, self.spec))
         post = self.rssm.post(self.h, e)
         self.z = post.sample()
         self.prev_vision = ot["vision"]
@@ -294,8 +300,11 @@ class LearningAgent:
         out["recall"] = recall
         if ghost and self._prior_src is not None:
             h, zm = self._prior_src
-            img = self.dec.vision(torch.cat([h, zm], -1))  # (B, 3, S, S), centred on 0
-            out["ghost"] = ((img + 0.5).clamp(0, 1) * 255).round().byte().movedim(-3, -1).cpu().numpy()
+            img = self.dec.vision(torch.cat([h, zm], -1))  # (B, 3V, S, S), centred on 0
+            if self.spec.views:
+                img = img.unflatten(1, (self.spec.n_views, 3))
+            g = ((img + 0.5).clamp(0, 1) * 255).round().byte().movedim(-3, -1).cpu().numpy()
+            out["ghost"] = np.stack([self.spec.mosaic(x) for x in g]) if self.spec.views else g
         return out
 
     def slot_similarity(self) -> float | None:
@@ -344,7 +353,7 @@ class LearningAgent:
             pain = float(tr.drives[b, IDX["pain"]])
             arousal = float(tr.drives[b, IDX["arousal"]])
             prio = abs(float(tr.reward[b])) / 5.0 + pain + 0.5 * arousal + float(self.last_surprise[b])
-            row: dict[str, Any] = {k: tr.obs[k][b] for k in OBS_FIELDS}
+            row: dict[str, Any] = {k: tr.obs[k][b] for k in self.obs_fields}
             row.update(action=act[b], reward=tr.reward[b], terminal=bool(tr.terminal[b]),
                        is_first=bool(self.first[b]), drives=tr.drives[b], tfeat=tr.tfeat[b],
                        world_t=tr.world_t[b], real_t=tr.real_t, surprise=self.last_surprise[b],
@@ -353,8 +362,8 @@ class LearningAgent:
             self.replay.add(b, row)
             self.first[b] = False
             if tr.terminal[b] and tr.next_obs is not None:  # remember what death looked like
-                dead: dict[str, Any] = {k: tr.next_obs[k][b] for k in OBS_FIELDS}
-                dead.update(action=np.zeros(21, np.float32), reward=0.0, terminal=False, is_first=False,
+                dead: dict[str, Any] = {k: tr.next_obs[k][b] for k in self.obs_fields}
+                dead.update(action=np.zeros(self.n_act, np.float32), reward=0.0, terminal=False, is_first=False,
                             drives=tr.drives[b], tfeat=tr.tfeat[b], world_t=tr.world_t[b],
                             real_t=tr.real_t, surprise=0.0, priority=prio + 1.0,
                             mem=self.mem_now[b], mem_sim=0.0, inner=0.0, bright=0.0, vis_blank=0.0)
@@ -481,17 +490,19 @@ class LearningAgent:
 
     def observe_seq(self, batch: dict[str, torch.Tensor]) -> dict[str, Any]:
         """Run the RSSM (with the workspace) over a batch of sequences. Returns posterior states."""
-        obs = {k: batch[k] for k in OBS_FIELDS}
-        x = preprocess(obs, batch["tfeat"])
+        obs = {k: batch[k] for k in self.obs_fields}
+        x = preprocess(obs, batch["tfeat"], self.spec)
         tokens, e_cat = self.enc(x)
         N, L = e_cat.shape[:2]
         prev_v = torch.cat([obs["vision"][:, :1], obs["vision"][:, :-1]], 1)
-        prev_v = torch.where(batch["is_first"][..., None, None, None], obs["vision"], prev_v)
+        first_v = batch["is_first"].reshape(*batch["is_first"].shape, *([1] * self.vis_dims))
+        prev_v = torch.where(first_v, obs["vision"], prev_v)
         inner = batch["inner"].long()
-        sal = salience(obs, prev_v, batch["drives"], batch["mem_sim"], batch["tfeat"], self._inner_sal(inner))
+        sal = salience(obs, prev_v, batch["drives"], batch["mem_sim"], batch["tfeat"], self._inner_sal(inner),
+                       self.vis_dims)
         gain = self._gain(batch["drives"])
         h, z = self.rssm.initial(N, self.device)
-        a_prev = torch.zeros(N, 21, device=self.device)
+        a_prev = torch.zeros(N, self.n_act, device=self.device)
         hs, zs, pm, ps, qm, qs, ws = [], [], [], [], [], [], []
         for i in range(L):
             keep = (~batch["is_first"][:, i]).float()[:, None]
@@ -582,7 +593,7 @@ class LearningAgent:
     @torch.no_grad()
     def word_embedding(self, obs: dict[str, np.ndarray], tfeat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(heard-sound embedding, seen-scene embedding) for a batch of observations (for probes)."""
-        tokens, _ = self.enc(preprocess(self._obs_t(obs), self._t(tfeat, torch.float32)))
+        tokens, _ = self.enc(preprocess(self._obs_t(obs), self._t(tfeat, torch.float32), self.spec))
         a = F.normalize(self.perc["lang_a"](tokens[:, 1]), dim=-1)
         v = F.normalize(self.perc["lang_v"](tokens[:, 0]), dim=-1)
         return a.cpu().numpy(), v.cpu().numpy()
@@ -730,7 +741,7 @@ class LearningAgent:
         _, parts = self.actor.sample(torch.cat([feat, ctx], -1))
         _, voc_d, _ = self.actor.dists(torch.cat([feat, ctx], -1))
         voc_mode = voc_d.probs.argmax(-1)
-        learned = torch.cat([parts["mean"], F.one_hot(voc_mode, 13).float(), parts["sleep"][:, None]], -1)
+        learned = torch.cat([parts["mean"], F.one_hot(voc_mode, self.nv).float(), parts["sleep"][:, None]], -1)
         alt = learned[None].repeat(R, 1, 1)
         agree = np.zeros((R, B), bool)
         mean_np = parts["mean"].cpu().numpy()
@@ -742,12 +753,12 @@ class LearningAgent:
                     gap = np.abs(mean_np[:, dims] - np.asarray(vals)[:, dims]).max(1)
                     agree[i] = gap <= bc.competence_agree_tol
             if voc >= 0:
-                alt[i][:, 7:20] = 0.0
-                alt[i][:, 7 + voc] = 1.0
+                alt[i][:, self.nc:self.nc + self.nv] = 0.0
+                alt[i][:, self.nc + voc] = 1.0
                 agree[i] = voc_mode.cpu().numpy() > 0
         gamma = self._neuromod()["gamma"]
 
-        def rollout(a0: torch.Tensor) -> torch.Tensor:  # a0 (R, B, 21) -> returns (K, R, B)
+        def rollout(a0: torch.Tensor) -> torch.Tensor:  # a0 (R, B, n_act) -> returns (K, R, B)
             rep = lambda x: x[None, None].expand(K, R, *x.shape).reshape(K * R * B, x.shape[-1])  # noqa: E731
             A = a0[None].expand(K, R, B, a0.shape[-1]).reshape(K * R * B, -1)
             c = rep(ctx)

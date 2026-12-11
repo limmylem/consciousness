@@ -27,17 +27,19 @@ TOKEN_NAMES = ("vision", "audio", "touch", "proprio", "chem", "intero", "time", 
 
 
 def salience(obs: dict[str, torch.Tensor], prev_vision: torch.Tensor | None, drives: torch.Tensor,
-             mem_sim: torch.Tensor, tfeat: torch.Tensor, inner: torch.Tensor | None = None) -> torch.Tensor:
+             mem_sim: torch.Tensor, tfeat: torch.Tensor, inner: torch.Tensor | None = None,
+             vis_dims: int = 3) -> torch.Tensor:
     """(..., 10) salience in [0, 1] per token. `drives` uses brain.drives.NAMES order.
 
     `inner` is the inner-voice salience (0 while silent or before the inner voice starts)."""
     from .drives import IDX
 
-    v = obs["vision"].float() / 255.0
+    v = obs["vision"].float() / 255.0  # (..., S, S, 3), or (..., V, S, S, 3) for a body with several views
+    dims = tuple(range(-vis_dims, 0))
     if prev_vision is None:
-        dv = torch.zeros(v.shape[:-3], device=v.device)
+        dv = torch.zeros(v.shape[:-vis_dims], device=v.device)
     else:
-        dv = (v - prev_vision.float() / 255.0).abs().mean((-3, -2, -1)) * 8.0
+        dv = (v - prev_vision.float() / 255.0).abs().mean(dims) * 8.0
     loud = obs["audio_dir"][..., 2] * (1 + drives[..., IDX["social_need"]])
     touch = torch.maximum(obs["touch"][..., :6].amax(-1), drives[..., IDX["pain"]])
     prop = obs["proprio"][..., 7:9].abs().amax(-1)

@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from bridge.schema import Action, protocol_version, schema_hash
+from bridge.schema import DEFAULT_BODY, Action, body_hash, body_names, compat_versions, protocol_version, schema_hash
 from bridge.transport import serve_world
 
-from .world import World
+from .world import World, make_world
 
 
 def make_session() -> Any:
@@ -19,15 +19,34 @@ def make_session() -> Any:
 
         t = msg.get("type")
         if t == "hello":
-            if msg.get("schema_hash") != schema_hash():
-                return {"type": "error", "message": "schema hash mismatch"}
+            pv = msg.get("protocol_version")
+            if pv == protocol_version():
+                if msg.get("schema_hash") != schema_hash():
+                    return {"type": "error", "message": "schema hash mismatch"}
+                body = msg.get("body", DEFAULT_BODY)
+                if body not in body_names():
+                    return {"type": "error", "message": f"unknown body {body!r}"}
+                if msg.get("body_hash") != body_hash(body):
+                    return {"type": "error", "message": f"body spec hash mismatch for {body!r}"}
+                reply_hash = schema_hash()
+            elif pv in compat_versions():  # an older client: it gets the body that protocol had
+                if msg.get("schema_hash") != compat_versions()[pv]["schema_hash"]:
+                    return {"type": "error", "message": "schema hash mismatch"}
+                body, reply_hash = compat_versions()[pv]["body"], compat_versions()[pv]["schema_hash"]
+            else:
+                return {"type": "error", "message": f"unsupported protocol version {pv!r}"}
             cfg = msg.get("config") or {}
-            w = World(WorldCfg(**cfg.get("world", {})), PhysiologyCfg(**cfg.get("physiology", {})))
+            wcfg = WorldCfg(**cfg.get("world", {}))
+            if wcfg.body.name != body:
+                wcfg = wcfg.model_copy(update={"body": wcfg.body.model_copy(update={"name": body})})
+            w = make_world(wcfg, PhysiologyCfg(**cfg.get("physiology", {})))
             state["w"] = w
             obs = w.reset(int(msg.get("seed", 0)))
-            return {"type": "welcome", "protocol_version": protocol_version(),
-                    "schema_hash": schema_hash(), "encodings": ["msgpack", "json"],
-                    "world": "simworld", "obs": obs}
+            reply = {"type": "welcome", "protocol_version": pv, "schema_hash": reply_hash,
+                     "encodings": ["msgpack", "json"], "world": "simworld", "obs": obs}
+            if pv == protocol_version():
+                reply |= {"body": body, "body_hash": body_hash(body)}
+            return reply
         cur = state.get("w")
         if cur is None:
             return {"type": "error", "message": "send hello first"}

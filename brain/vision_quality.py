@@ -82,7 +82,7 @@ class VisionMonitor:
         if light is not None:
             awake = asleep < 0.5
             if closed is not None:
-                awake &= ~(np.asarray(closed) > 0.5)
+                awake &= ~(np.asarray(closed).reshape(len(br)) > 0.5)
             day = awake & (light >= self.day_light)
             self.awake_day += int(day.sum())
             self.awake_day_bright += int((day & (br >= self.dark_threshold)).sum())

@@ -24,9 +24,9 @@ class InProcessEnv:
     """simworld running inside the brain process (fast path for tests and childhood mode)."""
 
     def __init__(self, cfg: Config):
-        from simworld.world import World
+        from simworld.world import make_world
 
-        self.world = World(cfg.world, cfg.physiology)
+        self.world = make_world(cfg.world, cfg.physiology)
 
     def reset(self, seed: int) -> dict[str, Any]:
         return self.world.reset(seed)
@@ -52,7 +52,8 @@ class BridgeEnv:
 
     def reset(self, seed: int) -> dict[str, Any]:
         reply = self.client.hello(seed, {"world": self.cfg.world.model_dump(),
-                                         "physiology": self.cfg.physiology.model_dump()})
+                                         "physiology": self.cfg.physiology.model_dump()},
+                                  body=self.cfg.world.body.name)
         return reply["obs"]
 
     def step(self, action: Action) -> dict[str, Any]:
@@ -68,10 +69,10 @@ class BridgeEnv:
 def _world_worker(conn: Any, cfg_json: str, bodies: list[int]) -> None:
     """Runs in a child process: owns the simworld instances of some bodies."""
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    from simworld.world import World
+    from simworld.world import make_world
 
     cfg = Config.model_validate_json(cfg_json)
-    worlds = {b: World(cfg.world, cfg.physiology) for b in bodies}
+    worlds = {b: make_world(cfg.world, cfg.physiology) for b in bodies}
     while True:
         try:
             cmd, payload = conn.recv()

@@ -11,6 +11,7 @@ import argparse
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -38,6 +39,36 @@ ABLATIONS: dict[str, dict[str, object]] = {
     "no_reflex_inhibition": {"brainstem.inhibition": False},
 }
 
+# Infant body (Phase 4): every new sense and prior. A switched-off sense keeps its shape and reads
+# zeros (mono for binaural), so the brain has the same size in every variant.
+INFANT_ABLATIONS: dict[str, dict[str, object]] = {
+    "full": {},
+    "no_stereo": {"world.body.senses.stereo": False},
+    "no_foveation": {"world.body.senses.foveation": False},
+    "no_binaural": {"world.body.senses.binaural": False},
+    "no_touch_zones": {"world.body.senses.touch_zones": False},
+    "no_pain": {"world.body.senses.pain": False},
+    "no_temperature": {"world.body.senses.temperature": False},
+    "no_vestibular": {"world.body.senses.vestibular": False},
+    "no_joint_sense": {"world.body.senses.joint_sense": False},
+    "no_interoception": {"world.body.senses.interoception": False},
+    "no_voice_breath": {"world.body.senses.voice_breath": False},
+    "no_rooting": {"brainstem.reflexes.rooting": False},
+    "no_grasp_reflex": {"brainstem.reflexes.grasp": False},
+    "no_moro": {"brainstem.reflexes.startle": False},
+    "no_orienting": {"brainstem.reflexes.orienting": False},
+    "no_suck": {"brainstem.reflexes.mouth": False},
+    "no_priors": {"brainstem.enabled": False},
+    "no_falls": {"world.body.falls": False},
+}
+
+
+def _body_suite(cfg: object, run_dir: Path, thr: dict) -> list[dict]:
+    from .body_benchmarks import reach_and_grasp
+
+    r = reach_and_grasp(cfg, run_dir, thr["reach_and_grasp"], seed=0)  # type: ignore[arg-type]
+    return [{"name": "reach_and_grasp", **r}]
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -45,16 +76,18 @@ def main() -> None:
     ap.add_argument("--set", action="append", default=[])
     ap.add_argument("--steps", type=int, default=20000)
     ap.add_argument("--worlds", type=int, default=4)
-    ap.add_argument("--variants", default=",".join(ABLATIONS))
+    ap.add_argument("--variants", default=None, help="comma list (default: all for the configured body)")
     ap.add_argument("--prefix", default=time.strftime("ablate-%Y%m%d-%H%M%S"))
     ap.add_argument("--only", default=None)
     a = ap.parse_args()
     base = load_config(a.config, a.set)
     thr = yaml.safe_load(open("configs/benchmarks.yaml"))
-    rows = []
-    for v in a.variants.split(","):
+    infant = base.world.body.name == "infant"
+    table = INFANT_ABLATIONS if infant else ABLATIONS
+    rows: list[dict[str, Any]] = []
+    for v in (a.variants or ",".join(table)).split(","):
         cfg = config_with(base, **{"run.mode": "childhood", "run.time_multiplier": 0.0, "run.dashboard": False,
-                                   "run.n_worlds": a.worlds, **ABLATIONS[v]})
+                                   "run.n_worlds": a.worlds, **table[v]})
         rid = f"{a.prefix}-{v}"
         life = Life(cfg, run_id=rid)
         t = time.time()
@@ -62,7 +95,8 @@ def main() -> None:
         life.close()
         run_dir = Path(cfg.run.runs_dir) / rid
         summ = summarise(run_dir)
-        res = run_suite(cfg, run_dir, thr, thr["seeds"], a.only.split(",") if a.only else None)
+        res = _body_suite(cfg, run_dir, thr) if infant else \
+            run_suite(cfg, run_dir, thr, thr["seeds"], a.only.split(",") if a.only else None)
         rows.append({"variant": v, "wall_s": time.time() - t, "summary": summ, "results": res})
         print(f"{v}: done in {time.time() - t:.0f}s")
     names = [r["name"] for r in rows[0]["results"]]

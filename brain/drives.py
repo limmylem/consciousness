@@ -32,6 +32,10 @@ class DriveInputs:
     caregiver_voice: np.ndarray  # 0..1 (loudness of a voice-like sound)
     asleep: np.ndarray  # 0/1
     self_vocal: np.ndarray | None = None  # 0/1: the body itself vocalised this step (efference copy)
+    # infant body interoception (None for Stage A): muscle fatigue adds to the fatigue drive and
+    # stomach fullness damps hunger (satiety before the energy arrives)
+    muscle_fatigue: np.ndarray | None = None
+    stomach: np.ndarray | None = None
 
 
 def zero_inputs(B: int) -> DriveInputs:
@@ -85,8 +89,10 @@ class Drives:
         x = self.x
         energy, hydration, body_temp, damage, sleep_p = (intero[:, i] for i in range(5))
         x[:, IDX["hunger"]] = 1.0 - energy
+        if inp.stomach is not None:
+            x[:, IDX["hunger"]] *= 1.0 - 0.5 * np.clip(inp.stomach, 0, 1)
         x[:, IDX["thirst"]] = 1.0 - hydration
-        x[:, IDX["fatigue"]] = sleep_p
+        x[:, IDX["fatigue"]] = sleep_p if inp.muscle_fatigue is None else np.maximum(sleep_p, inp.muscle_fatigue)
         x[:, IDX["temperature"]] = np.abs(body_temp - 0.5) * 2.0
         x[:, IDX["pain"]] = damage
 

@@ -25,9 +25,10 @@ class Renderer:
         self.rows = np.arange(size, dtype=np.float32)
 
     def render(self, layout: Layout, objs: list[Obj], pos: np.ndarray, heading: float,
-               pitch: float, light: float, sky_rgb: np.ndarray, extra: list[Obj] | None = None
-               ) -> tuple[np.ndarray, np.ndarray]:
+               pitch: float, light: float, sky_rgb: np.ndarray, extra: list[Obj] | None = None,
+               eye_h: float = EYE_H) -> tuple[np.ndarray, np.ndarray]:
         S, f = self.S, self.focal
+        EYE_H = eye_h  # noqa: N806 (camera height; the infant's eyes move with its posture)
         # Columns sweep left->right; heading rotates counterclockwise, so screen-right is -angle.
         ang = heading - self.col_off
         dx, dz = np.cos(ang), np.sin(ang)

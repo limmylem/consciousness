@@ -45,6 +45,8 @@ class Caregiver:
     feeds: bool = True
     demonstrates: bool = False
     demo_timer: float = 20.0
+    # infant body: where a shown toy is put down (within the infant's reach); None = toward the agent
+    give_pos: np.ndarray | None = None
 
     # ---------- helpers
     def say(self, tokens: list[int]) -> None:
@@ -189,7 +191,9 @@ class Caregiver:
             return
         o = objs[self.holding]
         o.held_by = None
-        if toward is not None:
+        if toward is not None and self.give_pos is not None:
+            o.pos = self.give_pos.copy()
+        elif toward is not None:
             d = toward - self.pos
             o.pos = self.pos + d / max(np.hypot(*d), 1e-6) * 0.8
         o.y_base = 0.0

@@ -11,3 +11,7 @@ habituation: {repeats: 8, pass_score: 0.0}       # negative slope over repeats, 
 memory_use: {steps: 480, delay: 40, pass_score: 1.0}  # second search at least 1 step faster
 social_following: {steps: 20, pass_score: 0.65}  # chance = 0.5
 language_grounding: {pass_score: 0.5, look_steps: 12}  # word-to-view probe; chance 0.25
+# Infant body (Stage B; evals/body_benchmarks.py). Success = toy grasped and held for hold_steps
+# (4 steps = 1 world-second) within steps (40 = 10 s). Pass: agent beats uniform random actions by
+# margin with a one-sided z-test p < alpha. Passing unlocks Stage C (brain/stages.py).
+reach_and_grasp: {episodes: 40, steps: 40, hold_steps: 4, margin: 0.15, alpha: 0.05}

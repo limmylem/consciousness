@@ -23,6 +23,7 @@ CHECKSUM_FILE = ROOT / "configs" / "immutable.sha256"
 IMMUTABLE_CORE = (
     "evals/benchmarks.py",       # evaluators
     "evals/summary.py",
+    "evals/body_benchmarks.py",  # body evaluators (reach-and-grasp, stage gate)
     "configs/benchmarks.yaml",   # pass thresholds
     "brain/governor.py",         # compute governor
     "brain/killswitch.py",       # kill switch

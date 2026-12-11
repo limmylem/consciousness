@@ -66,6 +66,15 @@ class Publisher:
                 "observatory/publish_seconds": self.seconds}
 
 
+def _audio_dir(spec: Any, a: np.ndarray) -> list[float]:
+    """(sin, cos, loudness) of the loudest source for display. Binaural bodies sense only the
+    interaural time difference (sin of the azimuth); the display assumes the source is in front."""
+    if spec.has("audio_dir", "itd"):
+        s = float(np.clip(a[0], -1, 1))
+        return [s, float(np.sqrt(1 - s * s)), float(a[2])]
+    return a.tolist()
+
+
 def build_record(life: Any, new_obs: list[dict[str, Any]], nob: dict[str, np.ndarray],
                  events: list[dict[str, Any]], with_layout: bool, ghost: bool) -> dict[str, Any]:
     """Copy what the observatory needs. Read-only: world 'state' commands and the agent's
@@ -74,7 +83,7 @@ def build_record(life: Any, new_obs: list[dict[str, Any]], nob: dict[str, np.nda
     worlds = []
     for b, env in enumerate(life.envs):
         st = env.command("state", {"layout": True} if with_layout else {})
-        st["vision"] = np.asarray(nob["vision"][b], np.uint8)
+        st["vision"] = np.asarray(life.spec.mosaic(nob["vision"][b]), np.uint8)  # several eyes: one mosaic
         worlds.append(st)
     view = getattr(life.agent, "observatory_view", None)
     agent = view(ghost=ghost) if view is not None else {}
@@ -86,7 +95,7 @@ def build_record(life: Any, new_obs: list[dict[str, Any]], nob: dict[str, np.nda
             "reflexes": {k: float(v[b]) for k, v in life.brainstem.last_activation.items()},
             "beta": dict(life.brainstem.beta),
             "time_features": life.clocks.features()[b].tolist(),
-            "audio_dir": nob["audio_dir"][b].tolist(), "touch": nob["touch"][b].tolist(),
+            "audio_dir": _audio_dir(life.spec, nob["audio_dir"][b]), "touch": nob["touch"][b].tolist(),
         })
     return {
         "v": RECORD_VERSION, "run_id": life.run_id, "step": life.step, "real_t": time.time(),

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bridge.schema import CONT_LABELS, Action, validate_obs
+from bridge.schema import Action, load_body, validate_obs
 
 from .config import Config
 from .env import make_env
@@ -27,9 +27,11 @@ def run_random(cfg: Config, steps: int, run_dir: str | Path) -> LifeLog:
     log.insert("runs", {"run_id": Path(run_dir).name, "created_real": time.time(),
                         "parent": None, "config": cfg.model_dump_json(), "notes": "random agent"})
     obs = env.reset(cfg.run.seed)
-    validate_obs(obs, cfg.world.image_size, cfg.world.depth)
+    body = cfg.world.body.name
+    validate_obs(obs, cfg.world.image_size, cfg.world.depth, body)
+    n_cont = load_body(body).n_cont
     for step in range(steps):
-        a = Action(rng.uniform(-1, 1, len(CONT_LABELS)).astype(np.float32),
+        a = Action(rng.uniform(-1, 1, n_cont).astype(np.float32),
                    vocal=int(rng.integers(1, 13)) if rng.random() < 0.02 else 0,
                    sleep=int(obs["intero"][4] > 0.9))
         obs = env.step(a)

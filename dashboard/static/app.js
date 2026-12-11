@@ -4,6 +4,15 @@ const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "–" : Number(x).toFixed(d);
 const tip = $("tooltip");
 
+function bodyPanel(b) {
+  // the body spec's own labels: touch zones, interoception (heartbeat, breathing ...), stage and posture
+  if (!b) { $("body").innerHTML = ""; return; }
+  const bars = (names, vals) => '<table>' + names.map((n, i) => `<tr><td>${n}</td><td><div class="bar"><div style="width:${Math.round(Math.max(0, Math.min(1, vals[i] ?? 0)) * 100)}%"></div></div></td><td>${fmt(vals[i])}</td></tr>`).join("") + "</table>";
+  $("body").innerHTML = `<div class="sub">body ${b.name} · stage ${b.stage ?? "A"}${b.posture ? " · " + b.posture : ""}${b.views ? " · eyes: " + b.views.join(", ") : ""}</div>` +
+    `<div class="row"><div style="flex:1"><div class="sub">touch</div>${bars(b.touch_labels, b.touch)}</div>` +
+    `<div style="flex:1"><div class="sub">interoception</div>${bars(b.intero_labels, b.intero)}</div></div>`;
+}
+
 async function get(url) { const r = await fetch(url); if (!r.ok) throw new Error(url); return r.json(); }
 async function post(url, body) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -127,6 +136,7 @@ async function tickFast() {
     $("reflexes").innerHTML = `<div class="sub">mean inhibition weight β = ${fmt(s.blend, 3)} (1 = reflexes fully in charge). Bar = current activation. Competence = how reliably the learned policy matches or beats this reflex where it fires; β = 1 − competence (with floors).</div>` +
       '<table><tr><th>reflex</th><th>activation</th><th>competence</th><th>evals</th><th>β</th></tr>' +
       Object.entries(s.beta || {}).map(([k, b]) => `<tr><td>${k}</td><td><div class="bar"><div style="width:${Math.round((s.reflexes?.[k] ?? 0) * 100)}%"></div></div></td><td>${k in comp ? fmt(comp[k]) : "–"}</td><td>${nev[k] ?? "–"}</td><td>${fmt(b)}</td></tr>`).join("") + "</table>";
+    bodyPanel(s.body_view);
     const vq = s.vision_quality || {};
     $("visq").textContent = vq.reason ? `frame brightness ${fmt(vq.brightness, 0)} / 255 · ${vq.dark ? "dark" : "lit"} · label: ${vq.reason}` : "";
     $("timeinfo").textContent = `time multiplier ${s.time_multiplier} · felt-time rate ${fmt(s.felt_rate)} · circadian sin/cos ${fmt(s.time_features?.[5])}/${fmt(s.time_features?.[6])} · blackout ${fmt(s.time_features?.[7])}`;

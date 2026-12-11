@@ -16,11 +16,11 @@ from typing import Any
 
 import numpy as np
 
-from bridge.schema import OBS_KEYS, Action, load_schema
+from bridge.schema import OBS_KEYS, Action, load_body, load_schema
 
 from . import checkpoint, compute, killswitch
 from .agent import Agent, NullAgent, Transition
-from .brainstem import INHIBITABLE, Brainstem
+from .brainstem import Brainstem
 from .clocks import Clocks
 from .config import Config
 from .curriculum import Curriculum
@@ -31,6 +31,7 @@ from .logdb import LifeLog
 from .publish import Publisher
 from .seeding import seed_everything
 from .selfmodel import TRAITS, SelfModel
+from .stages import StageGate
 from .vision_quality import VisionMonitor
 from .vision_quality import label as vision_label
 
@@ -39,17 +40,18 @@ SYLLABLES: list[str] = load_schema()["syllables"]
 INTERO = ("energy", "hydration", "body_temp", "damage", "sleep_pressure", "asleep")
 
 
-def stack_obs(obs_list: list[dict[str, Any]]) -> dict[str, np.ndarray]:
-    return {k: np.stack([o[k] for o in obs_list]) for k in OBS_KEYS if k in obs_list[0]}
+def stack_obs(obs_list: list[dict[str, Any]], keys: tuple[str, ...] = OBS_KEYS) -> dict[str, np.ndarray]:
+    return {k: np.stack([o[k] for o in obs_list]) for k in keys if k in obs_list[0]}
 
 
 def make_agent(cfg: Config, B: int) -> Agent:
+    n_cont = load_body(cfg.world.body.name).n_cont
     if not cfg.train.enabled:
-        return NullAgent(B)
+        return NullAgent(B, n_cont)
     try:
         from .learner import LearningAgent
     except ImportError:
-        return NullAgent(B)
+        return NullAgent(B, n_cont)
     return LearningAgent(cfg, B)
 
 
@@ -66,8 +68,9 @@ class Life:
         self.rng = seed_everything(cfg.run.seed)
         self.log = LifeLog(self.run_dir / "life.sqlite")
         self.envs: list[Env] = envs or make_envs(cfg, self.B)
+        self.spec = load_body(cfg.world.body.name)
         self.drives = Drives(cfg.drives, self.B)
-        self.brainstem = Brainstem(cfg.brainstem, self.B, self.rng)
+        self.brainstem = Brainstem(cfg.brainstem, self.B, self.rng, self.spec)
         self.clocks = Clocks(self.B, cfg.world.day_length_s, self.rng)
         self.governor = Governor(cfg.governor, cfg.model)
         self.agent: Agent = agent or make_agent(cfg, self.B)
@@ -89,6 +92,7 @@ class Life:
         self.caregiver_queue: deque[tuple[int, str, dict]] = deque()
         self.learn = True  # False in evaluation: act and record, but no gradient updates
         self.curriculum = Curriculum(cfg.curriculum)
+        self.stage_gate = StageGate(cfg.stages, cfg.world.body.name, cfg.world.body.stage)
         self.selfmodel = SelfModel(cfg.selfmodel, self.B)
         self.vision = VisionMonitor(cfg.vision.dark_threshold, cfg.vision.day_light)
         self.meta = {"run_id": rid, "seed": cfg.run.seed, "git_commit": checkpoint.git_commit(),
@@ -124,6 +128,33 @@ class Life:
             if cfg.curriculum.enabled:
                 self.curriculum.apply(self.envs, regenerate=self.curriculum.current.level != cfg.world.level)
 
+    def _stage_gate(self) -> None:
+        """Checkpoint, run the gate benchmark on it, and unlock the next body stage if it passes."""
+        self.save_checkpoint()
+        import torch  # the evaluation builds lives that reseed the global generators: keep ours
+
+        saved = (torch.get_rng_state(), np.random.get_state(), random.getstate())
+        try:
+            rec = self.stage_gate.evaluate(self.cfg, self.run_dir, self.step)
+        finally:
+            torch.set_rng_state(saved[0])
+            np.random.set_state(saved[1])
+            random.setstate(saved[2])
+        self.log.event("stage_gate", rec)
+        self.log.note("stages", f"reach-and-grasp gate at step {self.step}: agent {rec['agent']} vs random "
+                                f"{rec['random']} (p={rec['p_value']}) -> {'PASS' if rec['passed'] else 'not yet'}")
+        if rec.get("unlocked"):
+            for e in self.envs:
+                e.command("set_stage", {"stage": rec["unlocked"]})
+            self.milestone_pending = f"stage {rec['unlocked']} unlocked"
+        self._next_t = None  # the evaluation took wall time: do not race to catch up
+
+    def _intero(self, nob: dict[str, np.ndarray], label: str) -> np.ndarray | None:
+        """An interoceptive channel by label, or None if this body has no such sense."""
+        if not self.spec.has("intero", label):
+            return None
+        return nob["intero"][:, self.spec.idx("intero", label)]
+
     def _parent(self) -> str | None:
         p = self.run_dir / "PARENT"
         return p.read_text() if p.exists() else None
@@ -135,7 +166,8 @@ class Life:
                 "rng": self.rng.bit_generator.state, "deaths": self.deaths,
                 "birth_world_t": self.birth_world_t.tolist(), "time_multiplier": self.time_multiplier,
                 "curriculum": self.curriculum.state_dict(), "selfmodel": self.selfmodel.state_dict(),
-                "vision": self.vision.state_dict(), "meta": self.meta, "config": self.cfg.model_dump()}
+                "vision": self.vision.state_dict(), "stages": self.stage_gate.state_dict(),
+                "meta": self.meta, "config": self.cfg.model_dump()}
 
     def _transient(self) -> dict[str, Any]:
         """Per-step state that JSON cannot hold; with it a resumed life continues bit-for-bit."""
@@ -195,6 +227,8 @@ class Life:
             self.selfmodel.load_state_dict(st["selfmodel"])
         if "vision" in st:
             self.vision.load_state_dict(st["vision"])
+        if "stages" in st:
+            self.stage_gate.load_state_dict(st["stages"])
         old_commit = st.get("meta", {}).get("git_commit")
         if old_commit and old_commit != self.meta["git_commit"]:
             self.log.note("code", f"resuming a checkpoint made with {old_commit} on code {self.meta['git_commit']}")
@@ -214,6 +248,9 @@ class Life:
             self.selfmodel.episodes = list(tr["episodes"])
             np.random.set_state(tr["np_global"])
             random.setstate(tr["py_random"])
+        if self.stage_gate.body == "infant" and not (worlds is not None and all(has_world(e) for e in self.envs)):
+            for e in self.envs:  # a fresh (bridge) world starts at the configured stage
+                e.command("set_stage", {"stage": self.stage_gate.stage})
         self.log.set_clock(self.step, float(self.obs[0]["time"][0]))
         gap = time.time() - float(st["saved_real_t"])
         self.resumed_from, self.blackout_gap_s = d.name, gap
@@ -272,6 +309,8 @@ class Life:
                 if outcome is not None:
                     reason = outcome
                     break
+                if self.stage_gate.due(self.step):
+                    self._stage_gate()
                 self._pace()
                 self.meter.mark(self.step)
                 if ms and self.step % ms == 0:
@@ -320,7 +359,7 @@ class Life:
         while self.caregiver_queue:
             b, act, args = self.caregiver_queue.popleft()
             self.envs[b].command("caregiver", dict(args, action=act))
-        ob = stack_obs(self.obs)
+        ob = stack_obs(self.obs, self.spec.obs_keys)
         tfeat = self.clocks.features()
         out = self.agent.act(ob, self.drives.x, tfeat)
         prop, ract, vocal_r, sleep_r = self.brainstem.propose(ob, self.drives.x, dt)
@@ -330,14 +369,14 @@ class Life:
 
         if cfg.brainstem.inhibition and self.step % max(cfg.brainstem.inhibition_eval_every, 1) == 0:
             bs = self.brainstem
-            ov = {r: bs.reflex_override(r, prop) for r in INHIBITABLE if bs.enabled(r)}
+            ov = {r: bs.reflex_override(r, prop) for r in bs.inhibitable if bs.enabled(r)}
             active = {r: ract[r] >= cfg.brainstem.competence_active for r in ov}
             outcomes = self.agent.competence_probe(ov, active)
             if outcomes:
                 bs.update_competence(outcomes)
 
         new_obs = step_all(self.envs, [Action(a[i], int(vocal[i]), int(sleep[i])) for i in range(B)])
-        nob = stack_obs(new_obs)
+        nob = stack_obs(new_obs, self.spec.obs_keys)
         terminal = np.array([bool(o.get("terminal", False)) for o in new_obs])
 
         info = out.info
@@ -349,7 +388,8 @@ class Life:
         reward = self.drives.update(nob["intero"], DriveInputs(
             loudness=nob["audio_dir"][:, 2], surprise=surprise, progress=progress,
             caregiver_touch=gentle, caregiver_voice=np.zeros(B, np.float32), asleep=asleep,
-            self_vocal=(vocal > 0).astype(np.float32)), dt)
+            self_vocal=(vocal > 0).astype(np.float32),
+            muscle_fatigue=self._intero(nob, "muscle_fatigue"), stomach=self._intero(nob, "stomach")), dt)
         if cfg.vision.enabled:
             br, code, _ = vision_label(nob, cfg.vision.dark_threshold, cfg.vision.blank_std, terminal)
             light = np.array([o.get("debug", {}).get("light", np.nan) for o in new_obs], np.float32)
@@ -398,7 +438,7 @@ class Life:
             L.scalar("reward/total", float(reward.mean()))
             L.scalar("brainstem/blend", self.brainstem.mean_blend())
             L.scalar("brainstem/competence", self.brainstem.competence)
-            for r in INHIBITABLE:
+            for r in self.brainstem.inhibitable:
                 L.scalar(f"brainstem/beta/{r}", self.brainstem.beta[r])
                 L.scalar(f"brainstem/competence/{r}", self.brainstem.effective_competence(r))
             if cfg.vision.enabled:
@@ -487,12 +527,20 @@ class Life:
             "run_id": self.run_id, "step": self.step, "real_t": time.time(),
             "world_t": nob["time"][:, 0].tolist(), "mode": self.cfg.run.mode,
             "time_multiplier": self.time_multiplier,
-            "vision": nob["vision"][0], "audio": nob["audio_spec"][0].tolist(),
+            "vision": self.spec.mosaic(nob["vision"][0]),
+            "audio": (a0.mean(0) if (a0 := nob["audio_spec"][0]).ndim == 3 else a0).tolist(),  # ears averaged
+            "body": self.spec.name,
+            "body_view": {"name": self.spec.name,
+                          "stage": self.stage_gate.stage if self.spec.name == "infant" else None,
+                          "posture": new_obs[0].get("debug", {}).get("posture"), "views": list(self.spec.views),
+                          "touch_labels": list(self.spec.fields["touch"].labels), "touch": nob["touch"][0].tolist(),
+                          "intero_labels": list(self.spec.fields["intero"].labels),
+                          "intero": nob["intero"][0].tolist()},
             "touch": nob["touch"][0].tolist(), "intero": nob["intero"][0].tolist(),
             "drives": {n: float(self.drives.x[0, IDX[n]]) for n in NAMES},
             "reward": float(reward[0]), "blend": self.brainstem.mean_blend(),
             "beta": dict(self.brainstem.beta),
-            "competence": {r: self.brainstem.effective_competence(r) for r in INHIBITABLE},
+            "competence": {r: self.brainstem.effective_competence(r) for r in self.brainstem.inhibitable},
             "competence_raw": dict(self.brainstem.competence_r), "competence_evals": dict(self.brainstem.evals_r),
             "vision_quality": self.vision.current(),
             "reflexes": {k: float(v[0]) for k, v in self.brainstem.last_activation.items()},

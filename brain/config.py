@@ -42,6 +42,49 @@ class RunCfg(_M):
     dashboard_port: int = 8765
 
 
+class SensesCfg(_M):
+    """Ablation switches for the Stage B senses. A switched-off sense keeps its shape and reads zeros
+    (mono audio for binaural), so the brain is the same size with and without it."""
+
+    stereo: bool = True  # false: the right eye's views are black (one-eyed)
+    foveation: bool = True  # false: no sharp central crop (fovea views black), periphery only
+    binaural: bool = True  # false: both ears hear the same mono mix, no time or level difference
+    touch_zones: bool = True  # false: only the 7 Stage A zones (fingers, cheeks, face, feet L/R read 0)
+    pain: bool = True  # false: the nociceptive touch channel reads 0
+    temperature: bool = True  # false: the skin temperature channel reads 0.5
+    vestibular: bool = True  # false: the vestibular organ reads 0
+    joint_sense: bool = True  # false: joint angles and velocities (after the Stage A prefix) read 0
+    interoception: bool = True  # false: heartbeat, breathing, stomach, fatigue and breath reserve read 0
+    voice_breath: bool = True  # false: vocalising costs no breath
+
+
+class BodyCfg(_M):
+    """Which body the world builds (bridge/bodies/<name>.json) and the infant body's parameters."""
+
+    name: Literal["stage_a", "infant"] = "stage_a"
+    stage: Literal["B", "C"] = "B"  # infant: unlocked stage (C = rolling and crawling); see brain/stages.py
+    posture: Literal["sit", "supine"] = "sit"  # at birth
+    senses: SensesCfg = Field(default_factory=SensesCfg)
+    fovea_fov_deg: float = 30.0
+    periph_fov_deg: float = 120.0
+    periph_downsample: int = 2  # periphery rendered at image_size / this, then upscaled
+    joint_tau: float = 0.12  # s, first-order joint response to its target
+    joint_max_speed: float = 5.0  # rad/s
+    fatigue_rate: float = 0.004  # muscle fatigue per rad of joint travel
+    fatigue_recovery: float = 1.0 / 60.0  # per s at rest
+    falls: bool = True  # an unbalanced sitting infant topples over
+    fall_pain: float = 0.6  # pain at the largest impact (scaled by impact speed)
+    fall_damage: float = 0.04  # damage at the largest impact; it heals, never permanent
+    balance_margin: float = 0.55  # sitting tips over when the lean exceeds this
+    breath_cost: float = 0.2  # breath reserve per syllable
+    breath_refill: float = 0.15  # per s, scaled by breathing rate
+    arousal_tau: float = 8.0  # s, autonomic arousal decay (gentle touch: 3x faster)
+    stomach_empty_s: float = 300.0  # time for a full stomach to empty into energy
+    caregiver_sit_up_s: float = 20.0  # an awake infant left lying is sat up again (Stage B only)
+    caregiver_feed_every_s: float = 240.0  # the caregiver offers milk this often if hungry or thirsty
+    crawl_speed: float = 0.35  # m/s at full rhythmic drive (Stage C)
+
+
 class WorldCfg(_M):
     backend: Literal["sim", "bridge"] = "sim"
     url: str = "ws://127.0.0.1:8770"
@@ -61,6 +104,7 @@ class WorldCfg(_M):
     # childhood with several bodies: step the worlds in worker processes ('process') or in turn
     parallel: Literal["serial", "process"] = "serial"
     workers: int = 0  # worker processes for 'process' (0 = min(bodies, CPU cores))
+    body: BodyCfg = Field(default_factory=BodyCfg)
 
 
 class PhysiologyCfg(_M):
@@ -96,6 +140,9 @@ class ReflexToggles(_M):
     babbling: bool = True
     cry: bool = True
     sleep_need: bool = True
+    # infant body (Stage B) priors; ignored by the Stage A body
+    rooting: bool = True  # cheek touch -> turn the head toward it, open the mouth
+    stepping: bool = False  # stub for Stage D: feet touch while upright -> alternating leg steps
 
 
 class BrainstemCfg(_M):
@@ -294,6 +341,15 @@ def _default_stages() -> list[StageCfg]:
     ]
 
 
+class StagesCfg(_M):
+    """Embodiment ladder gate (brain/stages.py): later body stages unlock when benchmarks pass."""
+
+    enabled: bool = True
+    eval_every_steps: int = 25_000
+    episodes: int = 0  # 0 = the count in configs/benchmarks.yaml
+    seed: int = 1000  # benchmark seeds (offset by the number of earlier evaluations)
+
+
 class CurriculumCfg(_M):
     """Automatic curriculum: the world gets harder only when benchmark gates pass (never on a timer)."""
 
@@ -388,6 +444,7 @@ class Config(_M):
     sleep: SleepCfg = Field(default_factory=SleepCfg)
     governor: GovernorCfg = Field(default_factory=GovernorCfg)
     curriculum: CurriculumCfg = Field(default_factory=CurriculumCfg)
+    stages: StagesCfg = Field(default_factory=StagesCfg)
     language: LanguageCfg = Field(default_factory=LanguageCfg)
     selfmodel: SelfModelCfg = Field(default_factory=SelfModelCfg)
     adapter: AdapterCfg = Field(default_factory=AdapterCfg)

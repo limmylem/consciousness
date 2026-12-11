@@ -73,7 +73,9 @@ def create_app(life: Any) -> FastAPI:
 
         with torch.no_grad():
             f = torch.cat([agent.h[:1], agent.z[:1]], -1)
-            img = agent.dec.vision(f)[0].movedim(0, -1).add(0.5).clamp(0, 1).mul(255).byte().cpu().numpy()
+            img = agent.dec.vision(f)[0]  # (3V, S, S)
+            img = img.unflatten(0, (-1, 3)).movedim(1, -1).add(0.5).clamp(0, 1).mul(255).byte().cpu().numpy()
+            img = life.spec.mosaic(img) if life.spec.views else img[0]  # several eyes: one mosaic
         return Response(encode_png(upscale(img, max(1, min(scale, 8)))), media_type="image/png")
 
     @app.get("/api/metrics")
@@ -176,7 +178,7 @@ def create_app(life: Any) -> FastAPI:
         rep = getattr(life.agent, "replay", None)
         if rep is None or t >= rep.size[body]:
             raise HTTPException(404)
-        return Response(encode_png(upscale(rep.data["vision"][body, t], 2)), media_type="image/png")
+        return Response(encode_png(upscale(life.spec.mosaic(rep.data["vision"][body, t]), 2)), media_type="image/png")
 
     @app.get("/api/concepts")
     def concepts() -> JSONResponse:

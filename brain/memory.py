@@ -16,24 +16,28 @@ from pathlib import Path
 
 import numpy as np
 
-VEC_FIELDS = {"audio_spec": (4, 16), "audio_dir": (3,), "touch": (7,), "proprio": (12,), "chem": (7,),
-              "intero": (6,), "time": (2,)}
-N_ACT = 7 + 13 + 1  # continuous + one-hot vocal + sleep
+from bridge.schema import BodySpec, load_body
+
+_A = load_body("stage_a")
+VEC_FIELDS = _A.vec_fields()  # Stage A: audio_spec, audio_dir, touch, proprio, chem, intero, time
+N_ACT = _A.n_act  # Stage A: 7 continuous + one-hot vocal (13) + sleep
 
 
-def encode_action(cont: np.ndarray, vocal: np.ndarray, sleep: np.ndarray) -> np.ndarray:
-    n = cont.shape[0]
-    out = np.zeros((n, N_ACT), np.float32)
-    out[:, :7] = cont
-    out[np.arange(n), 7 + vocal.astype(np.int64)] = 1.0
-    out[:, 20] = sleep
+def encode_action(cont: np.ndarray, vocal: np.ndarray, sleep: np.ndarray, n_vocal: int = 13) -> np.ndarray:
+    """(n, n_cont) continuous, (n,) voice token, (n,) sleep -> (n, n_cont + n_vocal + 1)."""
+    n, nc = cont.shape
+    out = np.zeros((n, nc + n_vocal + 1), np.float32)
+    out[:, :nc] = cont
+    out[np.arange(n), nc + vocal.astype(np.int64)] = 1.0
+    out[:, nc + n_vocal] = sleep
     return out
 
 
 class Replay:
     def __init__(self, B: int, capacity: int, image_size: int, n_drives: int, n_tfeat: int,
                  rng: np.random.Generator, alpha: float = 0.6, prioritised: bool = True,
-                 extra: dict[str, tuple[int, ...]] | None = None, chunk: int = 2048):
+                 extra: dict[str, tuple[int, ...]] | None = None, chunk: int = 2048,
+                 spec: BodySpec = _A):
         self.B = B
         self.T = max(capacity // B, 64)
         self.rng = rng
@@ -42,9 +46,9 @@ class Replay:
         S = image_size
         T = self.T
         self.data: dict[str, np.ndarray] = {
-            "vision": np.zeros((B, T, S, S, 3), np.uint8),
-            **{k: np.zeros((B, T, *shp), np.float32) for k, shp in VEC_FIELDS.items()},
-            "action": np.zeros((B, T, N_ACT), np.float32),
+            "vision": np.zeros((B, T, *spec.shapes(S)["vision"]), np.uint8),
+            **{k: np.zeros((B, T, *shp), np.float32) for k, shp in spec.vec_fields().items()},
+            "action": np.zeros((B, T, spec.n_act), np.float32),
             "reward": np.zeros((B, T), np.float32),
             "terminal": np.zeros((B, T), bool),
             "is_first": np.zeros((B, T), bool),

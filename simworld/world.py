@@ -321,26 +321,7 @@ class World:
             if not o.hidden and o.held_by is None and np.hypot(*(o.pos - mp)) < 0.2 + o.radius:
                 mouth_touch = max(mouth_touch, 0.4)
 
-        # --- object physics
-        for o in self.objs:
-            if o.hidden or o.held_by is not None or not o.movable:
-                continue
-            sp = float(np.hypot(*o.vel))
-            if sp < 1e-3:
-                o.vel[:] = 0
-                continue
-            v_in = o.vel.copy()
-            p2, v_out, hit = _move(o.pos, o.vel, dt, max(o.radius, 0.05), self.layout.walls)
-            if hit:  # bounce: reflect the removed component at half strength
-                o.vel = v_out - 0.5 * (v_in - v_out)
-                if sp > 1.5:
-                    self.sounds_now.append(audio.Sound(o.pos.copy(), 2.5, audio.NOISE_SIGS["thump"],
-                                                       "thump"))
-                    self.events.append({"type": "thump", "oid": o.oid})
-            o.pos = p2
-            o.vel = o.vel * max(0.0, 1 - 1.5 * dt)
-            if o.kind == "fruit":
-                o.y_base = 0.0
+        self._object_physics(dt)
 
         # --- caregiver
         cried = vocal_tok > 0
@@ -376,23 +357,7 @@ class World:
                 self.sounds_now.append(audio.Sound(cg.pos.copy(), 0.6, audio.NOISE_SIGS["steps"],
                                                    "steps"))
 
-        # --- weather and ambient sound
-        if self.cfg.weather:
-            self.rain_t -= dt
-            if self.rain_t <= 0:
-                self.rain = (not self.rain) and self.rng.random() < 0.3
-                self.rain_t = float(self.rng.uniform(60, 300))
-            if self.rain:
-                self.sounds_now.append(audio.Sound(None, 0.6, audio.NOISE_SIGS["rain"], "rain"))
-                if self.rng.random() < 0.002:
-                    self.sounds_now.append(audio.Sound(None, 4.0, audio.NOISE_SIGS["thunder"],
-                                                       "thunder"))
-                    self.events.append({"type": "thunder"})
-        L = self.light()
-        if L < 0.2:
-            self.sounds_now.append(audio.Sound(None, 0.25, audio.NOISE_SIGS["crickets"], "crickets"))
-        elif self.rng.random() < 0.05:
-            self.sounds_now.append(audio.Sound(None, 0.3, audio.NOISE_SIGS["birds"], "birds"))
+        self._weather_and_ambient(dt)
 
         # --- physiology
         m = self.material(self.pos)
@@ -426,12 +391,7 @@ class World:
         if damage_in > 0.05:
             self.sounds_now.append(audio.Sound(self.pos.copy(), 0.2, audio.NOISE_SIGS["thump"], "hit"))
 
-        # --- fruit regrowth
-        for b in range(len(self.layout.bushes)):
-            self.bush_timer[b] += dt
-            if self.bush_timer[b] >= self.cfg.fruit_regrow_s:
-                self.bush_timer[b] = 0.0
-                self._grow_fruit(b)
+        self._regrow(dt)
 
         palm = [1.0 if self.held[i] is not None else self._palm_contact(i) for i in (0, 1)]
         self._touch = np.array([mouth_touch, palm[0], palm[1],
@@ -446,6 +406,52 @@ class World:
         self.t += dt
         self.step_i += 1
         return self._observe()
+
+    def _object_physics(self, dt: float) -> None:
+        for o in self.objs:
+            if o.hidden or o.held_by is not None or not o.movable:
+                continue
+            sp = float(np.hypot(*o.vel))
+            if sp < 1e-3:
+                o.vel[:] = 0
+                continue
+            v_in = o.vel.copy()
+            p2, v_out, hit = _move(o.pos, o.vel, dt, max(o.radius, 0.05), self.layout.walls)
+            if hit:  # bounce: reflect the removed component at half strength
+                o.vel = v_out - 0.5 * (v_in - v_out)
+                if sp > 1.5:
+                    self.sounds_now.append(audio.Sound(o.pos.copy(), 2.5, audio.NOISE_SIGS["thump"],
+                                                       "thump"))
+                    self.events.append({"type": "thump", "oid": o.oid})
+            o.pos = p2
+            o.vel = o.vel * max(0.0, 1 - 1.5 * dt)
+            if o.kind == "fruit":
+                o.y_base = 0.0
+
+    def _weather_and_ambient(self, dt: float) -> None:
+        if self.cfg.weather:
+            self.rain_t -= dt
+            if self.rain_t <= 0:
+                self.rain = (not self.rain) and self.rng.random() < 0.3
+                self.rain_t = float(self.rng.uniform(60, 300))
+            if self.rain:
+                self.sounds_now.append(audio.Sound(None, 0.6, audio.NOISE_SIGS["rain"], "rain"))
+                if self.rng.random() < 0.002:
+                    self.sounds_now.append(audio.Sound(None, 4.0, audio.NOISE_SIGS["thunder"],
+                                                       "thunder"))
+                    self.events.append({"type": "thunder"})
+        L = self.light()
+        if L < 0.2:
+            self.sounds_now.append(audio.Sound(None, 0.25, audio.NOISE_SIGS["crickets"], "crickets"))
+        elif self.rng.random() < 0.05:
+            self.sounds_now.append(audio.Sound(None, 0.3, audio.NOISE_SIGS["birds"], "birds"))
+
+    def _regrow(self, dt: float) -> None:
+        for b in range(len(self.layout.bushes)):
+            self.bush_timer[b] += dt
+            if self.bush_timer[b] >= self.cfg.fruit_regrow_s:
+                self.bush_timer[b] = 0.0
+                self._grow_fruit(b)
 
     def _check_death(self, dt: float) -> None:
         if not self.phys.mortal:
@@ -712,8 +718,17 @@ class World:
         return copy.deepcopy(self)
 
 
+def make_world(cfg: Any | None = None, physiology: Any | None = None) -> World:
+    """The world for the configured body (world.body.name): Stage A or the infant (Stage B/C)."""
+    if cfg is not None and cfg.body.name == "infant":
+        from .infant import InfantWorld
+
+        return InfantWorld(cfg, physiology)
+    return World(cfg, physiology)
+
+
 def floor_material_name(m: int) -> str:
     return ["grass", "floor", "shallow", "deep", "hot", "bed", "sand", "path"][m]
 
 
-__all__ = ["World", "floor_material_name", "FLOOR"]
+__all__ = ["World", "make_world", "floor_material_name", "FLOOR"]

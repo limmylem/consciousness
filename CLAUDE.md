@@ -31,8 +31,10 @@ Upgrade phase reports: `docs/reports/`.
   `tests/test_observatory.py` checks that a life with and without it is identical.
 
 ## Layout
-- `bridge/`    schema.json (shared), codec, websocket server/client
-- `simworld/`  the 3D world in Python (same schema), also served over ws
+- `bridge/`    schema.json (shared, protocol 3), bodies/<name>.json (body specs: stage_a, infant),
+               legacy/schema_v2.json (frozen, for v2 clients), codec, websocket server/client
+- `simworld/`  the 3D world in Python (same schema), also served over ws; `infant.py` is the
+               Stage B/C infant body (`world.body.name: infant`)
 - `brain/`     config, drives, brainstem, encoders, world model, workspace,
                policy, memory, sleep, runtime, governor, checkpoints, logging,
                curriculum, self-model, kill switch, approval, immutable core
@@ -56,6 +58,9 @@ Upgrade phase reports: `docs/reports/`.
 - `make bench RUN=<id>` developmental benchmark suite on a life
 - `make ablate`   train + benchmark every ablation for the same budget
 - `configs/cpu.yaml` small brain for CPU-only machines (D-014)
+- `configs/infant.yaml` the infant body with a CPU-size brain; stages unlock through
+  `brain/stages.py` (reach-and-grasp gate, D-043). Brain code must size itself from the body spec
+  (`learner.spec`), never from Stage A constants
 - `make kill RUN=<id>` kill switch (checkpoint, then exit)
 - `make world-server` serve simworld over the bridge (for bridge tests)
 - `make verify-core` check the immutable core; `make immutable` (humans only)
