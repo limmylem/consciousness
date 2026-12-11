@@ -2,6 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "–" : Number(x).toFixed(d);
+// sparkline headers: fixed decimals, but small non-zero values keep 3 significant digits instead of reading 0.000
+const fmtSig = (x) => (x !== null && x !== undefined && x !== 0 && Math.abs(x) < 0.01) ? Number(x).toPrecision(3) : fmt(x, 3);
 const tip = $("tooltip");
 
 function bodyPanel(b) {
@@ -54,7 +56,7 @@ function sparkGroup(el, names, data) {
     const rows = data[n] || [];
     spark(document.getElementById(`c-${n}`), rows, n);
     const last = rows.length ? rows[rows.length - 1][2] : null;
-    document.getElementById(`v-${n}`).textContent = fmt(last, 3);
+    document.getElementById(`v-${n}`).textContent = fmtSig(last);
   }
 }
 
