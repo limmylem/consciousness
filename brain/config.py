@@ -81,7 +81,11 @@ class BodyCfg(_M):
     arousal_tau: float = 8.0  # s, autonomic arousal decay (gentle touch: 3x faster)
     stomach_empty_s: float = 300.0  # time for a full stomach to empty into energy
     caregiver_sit_up_s: float = 20.0  # an awake infant left lying is sat up again (Stage B only)
-    caregiver_feed_every_s: float = 240.0  # the caregiver offers milk this often if hungry or thirsty
+    caregiver_feed_every_s: float = 90.0  # the caregiver offers milk this often if hungry or thirsty
+    caregiver_feed_below: float = 0.7  # ... i.e. if min(energy, hydration) is below this
+    caregiver_mouth_feed_below: float = 0.25  # below this the milk is held to the mouth, not the cheek
+    caregiver_retry_s: float = 15.0  # an offer that was not taken is repeated this soon
+    milk_hydration: float = 0.3  # one feed (it also fills the stomach by 0.3, i.e. 0.24 energy)
     crawl_speed: float = 0.35  # m/s at full rhythmic drive (Stage C)
 
 

@@ -319,6 +319,29 @@ def test_caregiver_offers_milk_and_rooting_finds_it() -> None:
     assert ate and w.stomach > stomach
 
 
+
+def test_caregiver_keeps_a_reflex_only_infant_fed() -> None:
+    """Feeding is the caregiver's job in Stage B: one feed must outweigh the loss between feeds, a very
+    thirsty infant gets milk at the mouth, an offer not taken is repeated, and the milk object is reused."""
+    bc = BodyCfg()
+    loss = bc.caregiver_feed_every_s / 600.0  # hydration lost between proactive feeds (awake)
+    assert bc.milk_hydration > loss
+    w = infant_world()
+    n_objs = len(w.objs)
+    w.hydration = 0.1
+    w.command("caregiver", {"action": "feed", "at_mouth": True})
+    o = w.step(act(mouth=1.0))
+    assert any(e["type"] == "ate" and e["kind"] == "milk" for e in o["events"])
+    assert w.hydration >= 0.1 + bc.milk_hydration - 0.01
+    for _ in range(3):
+        w.command("caregiver", {"action": "feed"})
+        w.step(act())
+    assert len(w.objs) == n_objs + 1  # one milk object, reused
+    w.feed_timer = 1e9
+    for _ in range(30):  # 7.5 s: the cheek offer (6 s) is not taken and withdrawn
+        o = w.step(act())
+    assert w.offer is None and w.feed_timer <= bc.caregiver_retry_s
+
 def test_infant_brainstem_dims_and_stepping_stub() -> None:
     from brain.brainstem import INFANT_MASKS, Brainstem
     from brain.config import BrainstemCfg, ReflexToggles

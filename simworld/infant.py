@@ -86,8 +86,9 @@ class InfantWorld(World):
         self._reset_body()
         self.stage = self.bc.stage
         self.feed_timer = self.bc.caregiver_feed_every_s
-        self.offer: int | None = None  # milk the caregiver holds at the infant's cheek
+        self.offer: int | None = None  # milk the caregiver holds at the infant's cheek (or mouth)
         self.offer_t = 0.0
+        self._milk_oid: int | None = None  # one milk object, reused for every offer
         self._sit_up_wanted = False
         # a play mat: two small toys within reach
         for _k, (kind, side) in enumerate((("rattle", 1.0), ("ring", -1.0))):
@@ -530,7 +531,7 @@ class InfantWorld(World):
         o.held_by = None
         if o.taste == "sweet":
             self.stomach = min(1.0, self.stomach + 0.3)
-            self.hydration = min(1.0, self.hydration + (0.15 if o.kind == "milk" else 0.03))
+            self.hydration = min(1.0, self.hydration + (self.bc.milk_hydration if o.kind == "milk" else 0.03))
             self.taste[0] = 1.0
             if o.kind == "milk":
                 self.taste[2] = 1.0
@@ -547,7 +548,9 @@ class InfantWorld(World):
         hungry = min(self.energy, self.hydration)
         # proactive feeding: a hungry or thirsty infant is offered milk now and then
         self.feed_timer -= dt
-        if self.feed_timer <= 0 and not self.asleep and hungry < 0.6 and cg.mode == "idle" and not cg.human:
+        cg.pocket_fruit = max(cg.pocket_fruit, 1)  # milk is the caregiver's own; it never runs out
+        if self.feed_timer <= 0 and not self.asleep and hungry < self.bc.caregiver_feed_below \
+                and cg.mode == "idle" and not cg.human:
             cg.mode = "approach"
             self.feed_timer = self.bc.caregiver_feed_every_s
         lying = self.posture != "sit" and not self.asleep
@@ -560,8 +563,9 @@ class InfantWorld(World):
                      not self.asleep, self.objs, self.rng)
         for e in ev:
             if e["type"] == "caregiver_feeds":
-                self._offer_milk(cg.pos)
-                e = e | {"how": "offers milk at the cheek"}
+                at_mouth = hungry < self.bc.caregiver_mouth_feed_below
+                self._offer_milk(cg.pos, at_mouth)
+                e = e | {"how": "holds milk to the mouth" if at_mouth else "offers milk at the cheek"}
             self.events.append(e)
         if cried:
             cg.mirror(vocal_tok, self.rng)
@@ -575,6 +579,7 @@ class InfantWorld(World):
             if self.offer_t <= 0:
                 self.objs[self.offer].hidden = True
                 self.offer = None
+                self.feed_timer = min(self.feed_timer, self.bc.caregiver_retry_s)  # not taken: try again soon
                 self.events.append({"type": "offer_withdrawn"})
         if cg.say_queue:
             tok = cg.say_queue.pop(0)
@@ -592,20 +597,26 @@ class InfantWorld(World):
             self.sounds_now.append(audio.Sound(cg.pos.copy(), 0.6, audio.NOISE_SIGS["steps"], "steps"))
         return bool(cg.touching)
 
-    def _offer_milk(self, cg_pos: np.ndarray) -> None:
+    def _offer_milk(self, cg_pos: np.ndarray, at_mouth: bool = False) -> None:
         """The caregiver holds milk at the infant's cheek on its own side for a few seconds: rooting
-        (turn toward the touch) and sucking get it."""
+        (turn toward the touch) and sucking get it. A very hungry or thirsty infant gets it held to
+        the mouth, where the suck reflex alone takes it."""
         if self.offer is not None:
             self.objs[self.offer].hidden = True
-        _, lft = _rot(self.heading)
-        side = 0 if float(np.dot(cg_pos - self.pos, lft)) >= 0 else 1
         f, lft = _rot(self.heading)
-        hc = self.head_center3()
-        p = hc[:2] + f * 0.04 + lft * (0.06 if side == 0 else -0.06)
-        o = Obj(len(self.objs), "milk", p, 0.025, 0.06, (250, 250, 245), y_base=float(hc[2]) - 0.06,
-                edible=True, taste="sweet", name="mama")
-        o.held_by = "caregiver_offer"
-        self.objs.append(o)
+        side = 0 if float(np.dot(cg_pos - self.pos, lft)) >= 0 else 1
+        if at_mouth:
+            m = self.mouth_pos3()
+            p, y = m[:2].copy(), float(m[2]) - 0.03
+        else:
+            hc = self.head_center3()
+            p, y = hc[:2] + f * 0.04 + lft * (0.06 if side == 0 else -0.06), float(hc[2]) - 0.06
+        if self._milk_oid is None:
+            self._milk_oid = len(self.objs)
+            self.objs.append(Obj(self._milk_oid, "milk", p, 0.025, 0.06, (250, 250, 245), y_base=y,
+                                 edible=True, taste="sweet", name="mama"))
+        o = self.objs[self._milk_oid]
+        o.pos, o.y_base, o.hidden, o.held_by = np.asarray(p, np.float64), y, False, "caregiver_offer"
         self.offer, self.offer_t = o.oid, 6.0
         self.say(word_tokens("mama"))
 
@@ -808,7 +819,7 @@ class InfantWorld(World):
             return {"ok": True}
         if name == "caregiver" and args.get("action") == "feed":
             if self.caregiver is not None:
-                self._offer_milk(self.caregiver.pos)
+                self._offer_milk(self.caregiver.pos, bool(args.get("at_mouth", False)))
             return {"ok": True}
         out = super().command(name, args)
         if name == "state":

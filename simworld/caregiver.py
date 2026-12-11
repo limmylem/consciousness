@@ -55,8 +55,8 @@ class Caregiver:
     def _walk_to(self, p: np.ndarray, dt: float, stop: float = 0.8) -> bool:
         d = p - self.pos
         dist = float(np.hypot(*d))
-        if dist <= stop:
-            return True
+        if dist <= stop + 1e-6:  # the last step lands at `stop` up to rounding; without the tolerance a
+            return True          # caregiver next to a body that does not move never arrives
         self.heading = float(np.arctan2(d[1], d[0]))
         self.pos = self.pos + d / dist * min(SPEED * dt, dist - stop)
         return False

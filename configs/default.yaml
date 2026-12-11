@@ -41,6 +41,43 @@ world:
   start_phase: 0.3
   parallel: serial  # 'process': step the bodies' worlds in worker processes (childhood)
   workers: 0  # worker processes for 'process' (0 = min(bodies, CPU cores))
+  body:  # which body (bridge/bodies/<name>.json); the rest applies to the infant body (Phase 4)
+    name: stage_a  # stage_a | infant
+    stage: B  # infant: unlocked stage (C = rolling and crawling), raised by the stage gate
+    posture: sit  # sit | supine, at birth
+    senses:  # ablation switches; a switched-off sense reads zeros (mono for hearing)
+      stereo: true
+      foveation: true
+      binaural: true
+      touch_zones: true
+      pain: true
+      temperature: true
+      vestibular: true
+      joint_sense: true
+      interoception: true
+      voice_breath: true
+    fovea_fov_deg: 30.0
+    periph_fov_deg: 120.0
+    periph_downsample: 2  # periphery rendered at image_size / this, then upscaled
+    joint_tau: 0.12  # s, first-order joint response
+    joint_max_speed: 5.0  # rad/s
+    fatigue_rate: 0.004  # muscle fatigue per rad of joint travel
+    fatigue_recovery: 0.016666666666666666  # per s at rest
+    falls: true
+    fall_pain: 0.6  # at the largest impact
+    fall_damage: 0.04  # at the largest impact; heals
+    balance_margin: 0.55
+    breath_cost: 0.2  # per syllable
+    breath_refill: 0.15  # per s
+    arousal_tau: 8.0  # s
+    stomach_empty_s: 300.0
+    caregiver_sit_up_s: 20.0
+    caregiver_feed_every_s: 90.0
+    caregiver_feed_below: 0.7  # offer milk when min(energy, hydration) is below this
+    caregiver_mouth_feed_below: 0.25  # ... held to the mouth below this
+    caregiver_retry_s: 15.0
+    milk_hydration: 0.3
+    crawl_speed: 0.35  # m/s (Stage C)
 physiology:
   energy_decay: 0.0011111111111111111
   hydration_decay: 0.0016666666666666668
@@ -69,6 +106,8 @@ brainstem:
     babbling: true
     cry: true
     sleep_need: true
+    rooting: true  # infant body only
+    stepping: false  # infant stub for Stage D; never fires before then
   beta_min: 0.0
   beta_min_safety: 0.3
   inhibition: true
@@ -249,6 +288,11 @@ selfmodel:
 adapter:
   enabled: false
   lexicon: configs/lexicon.yaml
+stages:  # infant body: a reach-and-grasp gate unlocks the next stage (brain/stages.py)
+  enabled: true
+  eval_every_steps: 25000
+  episodes: 0  # 0 = the episode count in configs/benchmarks.yaml
+  seed: 1000
 observatory:  # read-only window into a life; its own process and port (Phase 3)
   enabled: true  # started with the dashboard
   force: false  # also for headless runs
