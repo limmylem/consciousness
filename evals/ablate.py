@@ -37,6 +37,9 @@ ABLATIONS: dict[str, dict[str, object]] = {
     "no_slot_diversity": {"workspace.diversity_weight": 0.0, "workspace.ortho_init": False},
     "pooled_reflex_competence": {"brainstem.per_reflex": False},
     "no_reflex_inhibition": {"brainstem.inhibition": False},
+    # Phase 4 fixes (D-045)
+    "babbling_replace": {"brainstem.babbling_mode": "replace"},
+    "no_startle_habituation": {"brainstem.startle_habituation": False},
 }
 
 # Infant body (Phase 4): every new sense and prior. A switched-off sense keeps its shape and reads
@@ -60,6 +63,8 @@ INFANT_ABLATIONS: dict[str, dict[str, object]] = {
     "no_suck": {"brainstem.reflexes.mouth": False},
     "no_priors": {"brainstem.enabled": False},
     "no_falls": {"world.body.falls": False},
+    "babbling_replace": {"brainstem.babbling_mode": "replace"},
+    "no_startle_habituation": {"brainstem.startle_habituation": False},
 }
 
 

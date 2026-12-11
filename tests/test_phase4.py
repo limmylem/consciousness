@@ -476,3 +476,45 @@ def test_latent_index_loads_into_a_smaller_capacity() -> None:
     same = LatentIndex(10, 3, rng)  # same capacity: the layout is kept as is (exact resume)
     same.load_state_dict(big.state_dict())
     assert same.ptr == big.ptr and np.array_equal(same.keys, big.keys)
+
+
+def test_additive_babbling_lets_the_policy_act() -> None:
+    """D-045: with babbling at beta 1, 'replace' executes pure babbling whatever the policy says;
+    'additive' keeps the policy's action and adds the babbling noise around it."""
+    from brain.brainstem import Brainstem
+    from brain.config import BrainstemCfg
+
+    nc = INFANT.n_cont
+    prop = {"babbling": np.full((1, nc), 0.2, np.float32)}
+    act_ = {"babbling": np.ones(1, np.float32)}
+    pol_a, pol_b = np.full((1, nc), -0.8, np.float32), np.full((1, nc), 0.8, np.float32)
+    rep = Brainstem(BrainstemCfg(babbling_mode="replace"), 1, np.random.default_rng(0), INFANT)
+    add = Brainstem(BrainstemCfg(babbling_mode="additive", babble_additive_scale=0.5), 1,
+                    np.random.default_rng(0), INFANT)
+    for bs in (rep, add):
+        bs.masks = {"babbling": bs.masks["babbling"]}
+    assert np.allclose(rep.blend(pol_a, prop, act_)[0], rep.blend(pol_b, prop, act_)[0])  # policy ignored
+    out_a, out_b = add.blend(pol_a, prop, act_)[0], add.blend(pol_b, prop, act_)[0]
+    assert np.allclose(out_a, -0.8 + 0.5 * 0.2) and np.allclose(out_b, 0.8 + 0.5 * 0.2)
+    add.beta["babbling"] = 0.0  # a fully inhibited babbler adds nothing
+    assert np.allclose(add.blend(pol_a, prop, act_)[0], -0.8)
+
+
+def test_startle_habituates_and_recovers() -> None:
+    from brain.brainstem import Brainstem
+    from brain.config import BrainstemCfg
+
+    bs = Brainstem(BrainstemCfg(), 1, np.random.default_rng(0), INFANT)
+    on, off = np.ones(1, bool), np.zeros(1, bool)
+    peaks = []
+    for _ in range(5):  # five loud onsets 2 s apart
+        peaks.append(float(bs._startle(on, 0.25)[0]))
+        for _ in range(8):
+            bs._startle(off, 0.25)
+    assert peaks[0] == 1.0 and all(b < a for a, b in zip(peaks, peaks[1:])) and peaks[-1] < 0.4
+    for _ in range(4 * 300):  # five quiet minutes
+        bs._startle(off, 0.25)
+    assert float(bs._startle(on, 0.25)[0]) > 0.9
+    assert "startle_h" in bs.state_dict()
+    plain = Brainstem(BrainstemCfg(startle_habituation=False), 1, np.random.default_rng(0), INFANT)
+    assert all(float(plain._startle(on, 0.25)[0]) == 1.0 for _ in range(5))

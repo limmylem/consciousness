@@ -40,6 +40,13 @@ babbling        Ornstein-Uhlenbeck noise on every joint target + syllable babble
 cry, sleep_need as above
 stepping        stub for Stage D (off): feet on a surface while held upright -> alternating steps.
                 Nothing holds the infant upright before Stage D, so it never fires yet.
+
+Two Phase 4 fixes (D-045), each with a switch:
+* babbling_mode = additive (default): babbling is Ornstein-Uhlenbeck noise added around the action the
+  policy and the other reflexes chose, scaled by beta_babbling. In the old 'replace' mode babbling at
+  beta 1 covers every dimension and the policy never acts on the body.
+* startle_habituation: repeated startles weaken (activation 1 - h, h decays over ~60 s), as a real
+  Moro reflex habituates; a caregiver talking next to the infant no longer keeps its arms flung out.
 """
 
 from __future__ import annotations
@@ -103,10 +110,25 @@ class Brainstem:
         self.prev_damage = np.zeros(B, np.float32)
         self.prev_pain = np.zeros(B, np.float32)
         self.startle_t = np.zeros(B, np.float32)
+        self.startle_h = np.zeros(B, np.float32)  # Moro habituation trace
         self.step_ph = np.zeros(B, np.float32)
         self.ou = np.zeros((B, self.nc), np.float32)
         self.prev_small: np.ndarray | None = None
         self.last_activation: dict[str, np.ndarray] = {}
+
+    def _startle(self, trigger: np.ndarray, dt: float) -> np.ndarray:
+        """Startle activation: a trigger sets it to 1 - h (h = habituation trace), else it fades over
+        0.75 s. With habituation on, each trigger raises h by startle_habituation_step·(1 - h) and h
+        decays with startle_habituation_tau_s, so a stream of loud onsets is startled at less and less."""
+        c = self.cfg
+        fade = np.maximum(self.startle_t - dt / 0.75, 0.0)
+        if not c.startle_habituation:
+            return np.where(trigger, 1.0, fade).astype(np.float32)
+        self.startle_h = (self.startle_h * np.exp(-dt / c.startle_habituation_tau_s)).astype(np.float32)
+        out = np.where(trigger, np.maximum(fade, 1.0 - self.startle_h), fade).astype(np.float32)
+        self.startle_h = np.where(trigger, self.startle_h + c.startle_habituation_step * (1.0 - self.startle_h),
+                                  self.startle_h).astype(np.float32)
+        return out
 
     def enabled(self, r: str) -> bool:
         return self.cfg.enabled and bool(getattr(self.cfg.reflexes, r, True))
@@ -126,7 +148,7 @@ class Brainstem:
 
         # startle: sudden loud onset
         onset = (loud - self.prev_loud > 0.25) & (loud > c.startle_loudness)
-        self.startle_t = np.where(onset, 1.0, np.maximum(self.startle_t - dt / 0.75, 0.0))
+        self.startle_t = self._startle(onset, dt)
         p = np.zeros((B, 7), np.float32)
         p[:, FWD] = -1.0
         p[:, TURN] = -np.sign(az + 1e-6)
@@ -212,7 +234,7 @@ class Brainstem:
         # startle (Moro): loud onset or a sudden head drop
         onset = (loud - self.prev_loud > 0.25) & (loud > c.startle_loudness)
         drop = np.abs(obs["vestib"][:, sp.idx("vestib", "omega_pitch")]) > 0.8
-        self.startle_t = np.where(onset | drop, 1.0, np.maximum(self.startle_t - dt / 0.75, 0.0)).astype(np.float32)
+        self.startle_t = self._startle(onset | drop, dt)
         p = blank()
         for s in ("l", "r"):
             p[:, A(f"arm_{s}_yaw")] = 1.0
@@ -336,7 +358,10 @@ class Brainstem:
         num = np.zeros((B, nc), np.float32)
         den = np.zeros((B, nc), np.float32)
         wmax = np.zeros((B, nc), np.float32)
+        additive = self.cfg.babbling_mode == "additive"
         for r, dims in self.masks.items():
+            if additive and r == "babbling":
+                continue
             w = (act[r] * self.beta[r])[:, None]
             m = np.zeros(nc, np.float32)
             m[dims] = 1.0
@@ -345,6 +370,11 @@ class Brainstem:
             wmax = np.maximum(wmax, w * m)
         reflex = num / np.maximum(den, 1e-6)
         out = (1 - wmax) * a_policy + wmax * reflex
+        if additive and "babbling" in act:  # exploration noise around whatever the policy and reflexes chose
+            m = np.zeros(nc, np.float32)
+            m[self.masks["babbling"]] = 1.0
+            g = (act["babbling"] * self.beta["babbling"] * self.cfg.babble_additive_scale)[:, None]
+            out = out + g * m * prop["babbling"]
         return np.clip(out, -1, 1).astype(np.float32), wmax
 
     def mean_blend(self) -> float:
@@ -392,6 +422,7 @@ class Brainstem:
         self.prev_loud[b] = 0
         self.prev_damage[b] = 0
         self.startle_t[b] = 0
+        self.startle_h[b] = 0
         self.prev_pain[b] = 0
         self.ou[b] = 0
 
@@ -399,7 +430,8 @@ class Brainstem:
         return {"beta": self.beta, "competence": self.competence, "ou": self.ou.tolist(),
                 "competence_r": self.competence_r, "evals_r": self.evals_r,
                 "prev_loud": self.prev_loud.tolist(), "prev_damage": self.prev_damage.tolist(),
-                "startle_t": self.startle_t.tolist(), "prev_pain": self.prev_pain.tolist(),
+                "startle_t": self.startle_t.tolist(), "startle_h": self.startle_h.tolist(),
+                "prev_pain": self.prev_pain.tolist(),
                 "step_ph": self.step_ph.tolist(),
                 "prev_small": None if self.prev_small is None else self.prev_small.tolist()}
 
@@ -410,7 +442,8 @@ class Brainstem:
         if "competence_r" in d:
             self.competence_r.update({k: float(v) for k, v in d["competence_r"].items()})
             self.evals_r.update({k: int(v) for k, v in d["evals_r"].items()})
-        for k in ("prev_loud", "prev_damage", "startle_t", "prev_pain", "step_ph"):  # absent in old checkpoints
+        # absent in old checkpoints
+        for k in ("prev_loud", "prev_damage", "startle_t", "startle_h", "prev_pain", "step_ph"):
             if k in d:
                 setattr(self, k, np.asarray(d[k], np.float32))
         if d.get("prev_small") is not None:

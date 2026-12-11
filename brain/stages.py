@@ -44,10 +44,10 @@ class StageGate:
         thr = yaml.safe_load(THRESHOLDS.read_text())["reach_and_grasp"]
         thr = dict(thr, episodes=self.cfg.episodes or thr["episodes"])
         res = reach_and_grasp(cfg, run_dir, thr, seed=self.cfg.seed + len(self.history),
-                              controllers=("agent", "random"))
+                              controllers=("agent", "reflexes_only", "random"))
         rec = {"step": step, "stage": self.stage, "passed": bool(res.get("passed")),
                "agent": res.get("agent", {}).get("success"), "random": res.get("random", {}).get("success"),
-               "p_value": res.get("p_value")}
+               "reflexes_only": res.get("reflexes_only", {}).get("success"), "p_value": res.get("p_value")}
         self.history.append(rec)
         if rec["passed"]:
             self.stage = NEXT[self.stage]

@@ -14,4 +14,5 @@ language_grounding: {pass_score: 0.5, look_steps: 12}  # word-to-view probe; cha
 # Infant body (Stage B; evals/body_benchmarks.py). Success = toy grasped and held for hold_steps
 # (4 steps = 1 world-second) within steps (40 = 10 s). Pass: agent beats uniform random actions by
 # margin with a one-sided z-test p < alpha. Passing unlocks Stage C (brain/stages.py).
-reach_and_grasp: {episodes: 40, steps: 40, hold_steps: 4, margin: 0.15, alpha: 0.05}
+# learning_margin (D-045): the agent must also beat a reflex-only newborn brain by this much
+reach_and_grasp: {episodes: 40, steps: 40, hold_steps: 4, margin: 0.15, alpha: 0.05, learning_margin: 0.1}

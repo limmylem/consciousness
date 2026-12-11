@@ -122,6 +122,11 @@ brainstem:
   competence_chance: 0.2
   competence_min_evals: 20
   per_reflex: true
+  babbling_mode: additive  # additive = noise around the policy's action; replace = old blend (D-045)
+  babble_additive_scale: 0.5
+  startle_habituation: true  # repeated startles weaken (D-045)
+  startle_habituation_step: 0.35
+  startle_habituation_tau_s: 60.0
   babble_sigma: 0.6
   babble_theta: 0.15
   babble_vocal_p: 0.03

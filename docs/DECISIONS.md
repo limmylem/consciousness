@@ -429,3 +429,20 @@ infant left lying is sat up after `caregiver_sit_up_s` in Stage B (in Stage C on
 with its trunk placed upright. A pre-existing caregiver bug surfaced here: its walk stopped a
 rounding error short of the stop distance, so next to a body that never moves it never arrived
 (fixed with a tolerance; Stage A hashes unchanged).
+
+## D-045 — Babbling around the policy, Moro habituation, a gate that needs learning (after Phase 4)
+The Phase 4 life showed the policy never acting on the body: babbling covers every continuous dimension,
+and in the replace-style blend `(1 − w)·policy + w·reflex` its weight stayed at β = 1, so the executed
+action was pure babbling (D-026's competence test kept preferring it). Babbling is now **exploration
+noise added around** the action the policy and the other reflexes chose: `a + β_babbling ·
+babble_additive_scale · OU` (`brainstem.babbling_mode: additive`; `replace` restores the old blend and is
+an ablation). Competence still lowers β_babbling, which now shrinks the noise instead of handing over
+control. The other reflexes keep the replace-style blend. **Moro/startle habituates**: each startle
+leaves a trace h (+0.35·(1 − h)), the next one fires at 1 − h, and h decays over 60 s
+(`brainstem.startle_habituation`); in the life the caregiver's speech next to a crying infant kept Moro
+active 43 % of the time. Both changes apply to Stage A too, so Stage A is no longer bit-identical to
+Phase 3 (intended). **The stage gate must beat the reflexes**: at the human's request, reach_and_grasp
+now also runs the reflexes-only controller, and a pass needs agent − reflexes_only ≥ `learning_margin`
+(0.1) besides agent − random ≥ 0.15 with p < 0.05 (`configs/benchmarks.yaml`, `evals/body_benchmarks.py`,
+immutable core, checksums re-recorded with `make immutable`). None of this has been run in a long life
+yet: the user will rerun on Colab.

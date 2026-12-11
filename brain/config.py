@@ -174,6 +174,16 @@ class BrainstemCfg(_M):
     competence_chance: float = 0.2
     competence_min_evals: int = 20
     per_reflex: bool = True  # false = one pooled competence for every reflex (pre-Phase-1 style, ablation)
+    # babbling (Phase 4 fix, D-045): 'additive' = exploration noise added around the policy's action,
+    # scaled by beta_babbling; 'replace' = the old blend, where babbling at beta 1 replaces the policy on
+    # every dimension it covers (an untrained-looking policy then never acts on the body)
+    babbling_mode: Literal["additive", "replace"] = "additive"
+    babble_additive_scale: float = 0.5
+    # Moro/startle habituation: each startle leaves a trace h that weakens the next one (activation 1 - h);
+    # h decays with startle_habituation_tau_s. Off = every loud onset gives a full startle (old behaviour)
+    startle_habituation: bool = True
+    startle_habituation_step: float = 0.35
+    startle_habituation_tau_s: float = 60.0
     babble_sigma: float = 0.6
     babble_theta: float = 0.15
     babble_vocal_p: float = 0.03

@@ -13,8 +13,8 @@ reach_and_grasp
       policy_only    the life's brain with every reflex switched off
       random         uniform random actions every step (the baseline the brief names)
     The benchmark passes if the agent's success rate beats the random baseline by `margin` and a
-    one-sided two-proportion z-test gives p < `alpha`. The other controllers are reported so a pass
-    that comes from the innate grasp reflex rather than learning is visible.
+    one-sided two-proportion z-test gives p < `alpha`, and, when the reflexes-only controller is run,
+    beats it by `learning_margin`, so a pass that comes from the innate grasp reflex alone fails.
 """
 
 from __future__ import annotations
@@ -161,6 +161,13 @@ def reach_and_grasp(cfg: Config, run_dir: Path | None, thr: dict, seed: int = 0,
     if a is None or r is None:
         return out | {"score": a, "passed": None}
     p = _z_test(a, r, len(positions))
-    out |= {"score": a - r, "p_value": p,
-            "passed": bool(a - r >= float(thr["margin"]) and p < float(thr["alpha"]))}
+    passed = a - r >= float(thr["margin"]) and p < float(thr["alpha"])
+    # D-045: a pass must come from learning, not from the innate priors alone. When the reflexes-only
+    # controller was run, the agent must also beat it by learning_margin (a reflex-only newborn passed
+    # the agent-vs-random test in the Phase 4 life).
+    rf = out.get("reflexes_only", {}).get("success")
+    if rf is not None:
+        out["over_reflexes"] = a - rf
+        passed = passed and a - rf >= float(thr.get("learning_margin", 0.0))
+    out |= {"score": a - r, "p_value": p, "passed": bool(passed)}
     return out
