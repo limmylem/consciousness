@@ -476,7 +476,8 @@ class Life:
         self.log.insert_many("episodes", self.selfmodel.pop_episodes())
         if self.step % cfg.run.snapshot_every == 0:
             self._snapshot(new_obs, nob, reward, w, info)
-        if (cfg.curriculum.enabled and self.learn and self.step > 0
+        # the curriculum's gates are Stage A benchmarks; other bodies are gated by brain/stages.py
+        if (cfg.curriculum.enabled and self.spec.name == "stage_a" and self.learn and self.step > 0
                 and self.step % cfg.curriculum.check_every_steps == 0):
             stage = self.curriculum.stage
             self.curriculum.check(self)

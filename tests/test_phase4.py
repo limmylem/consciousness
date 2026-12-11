@@ -450,3 +450,29 @@ def test_stage_a_life_unchanged_by_body_generalisation(tmp_path: Path) -> None:
     ag = LearningAgent(cfg, 1)
     assert ag.n_act == 21 and ag.replay.data["vision"].shape[2:] == (64, 64, 3)
     assert ag.enc.vision.net[0].in_channels == 3 and ag.actor.mean.out_features == 7
+
+
+def test_latent_index_loads_into_a_smaller_capacity() -> None:
+    """The evaluation harness loads a life's memory index into a smaller one; it must keep the newest
+    entries and keep writing inside its bounds (a 20k-step infant life crashed here)."""
+    from brain.retrieval import LatentIndex
+
+    rng = np.random.default_rng(0)
+    big = LatentIndex(10, 3, rng)
+    for i in range(14):  # wraps: the ring starts at ptr = 4
+        big.add(np.full(3, i, np.float32), 0, i, 0.0, 0.0, 0.0, 0.0, np.zeros(10))
+    small = LatentIndex(4, 3, rng)
+    small.load_state_dict(big.state_dict())
+    assert small.n == 4 and small.meta[:4, 1].tolist() == [10, 11, 12, 13]
+    small.add(np.full(3, 99, np.float32), 0, 99, 0.0, 0.0, 0.0, 0.0, np.zeros(10))  # overwrites the oldest
+    assert small.meta[:, 1].tolist() == [99, 11, 12, 13]
+    exact = LatentIndex(4, 3, rng)
+    part = LatentIndex(10, 3, rng)
+    for i in range(4):  # exactly fills the smaller index: the next write must wrap to slot 0
+        part.add(np.full(3, i, np.float32), 0, i, 0.0, 0.0, 0.0, 0.0, np.zeros(10))
+    exact.load_state_dict(part.state_dict())
+    exact.add(np.full(3, 7, np.float32), 0, 7, 0.0, 0.0, 0.0, 0.0, np.zeros(10))
+    assert exact.meta[:, 1].tolist() == [7, 1, 2, 3]
+    same = LatentIndex(10, 3, rng)  # same capacity: the layout is kept as is (exact resume)
+    same.load_state_dict(big.state_dict())
+    assert same.ptr == big.ptr and np.array_equal(same.keys, big.keys)

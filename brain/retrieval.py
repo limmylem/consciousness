@@ -71,10 +71,18 @@ class LatentIndex:
                 "drives": self.drives[: self.n].copy(), "ptr": self.ptr}
 
     def load_state_dict(self, d: dict) -> None:
-        n = len(d["keys"])
-        self.keys[:n], self.meta[:n], self.drives[:n] = d["keys"], d["meta"], d["drives"]
+        keys, meta, drives = d["keys"], d["meta"], d["drives"]
+        n, ptr = len(keys), int(d["ptr"])
+        same_layout = (n < self.cap and ptr == n) or n == self.cap
+        if not same_layout:
+            # saved with another capacity (e.g. an evaluation copy of a life's memory): put the entries
+            # in the order they were written (the ring starts at ptr) and keep the newest that fit
+            order = np.roll(np.arange(n), -(ptr % n) if n else 0)[-self.cap:]
+            keys, meta, drives = keys[order], meta[order], drives[order]
+            n, ptr = len(order), len(order)
+        self.keys[:n], self.meta[:n], self.drives[:n] = keys, meta, drives
         self.unit[:n] = self.keys[:n] / (np.linalg.norm(self.keys[:n], axis=1, keepdims=True) + 1e-6)
-        self.n, self.ptr = n, int(d["ptr"])
+        self.n, self.ptr = n, ptr % self.cap
 
 
 class Concepts:
