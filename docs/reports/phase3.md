@@ -75,7 +75,25 @@ hundred steps old and its world model had not learned anything yet.
 
 ## Tests
 
-TESTS
+Full suite: **96 passed** (including slow tests; 12 new in `tests/test_observatory.py`), ruff and
+mypy clean (mypy now also checks `observatory/`), immutable core intact (8 files, none touched).
+
+New tests: determinism with and without the observatory (in-process and worker worlds); a full queue
+drops records and does not block; event rules (each first fires once and survives a restart; stress
+and stuck-loop concerns re-arm; curriculum gates; compute concerns); the timeline cap deletes only the
+excess, spares bookmarks, keeps layouts and positions, shrinks the file and continues numbering after a
+reopen; narrator captions and a plugin that receives copies only; notifications only for firsts and
+concerns, rate-limited, off by default; `brain/` never imports `observatory/` or `dashboard.adapter`;
+every view and every API route live and in replay, including fork (a new run; 400 for bad names, 409
+for an existing run, 404 for a missing checkpoint) and static-path traversal; the spectator server is
+delayed and exposes no controls or other routes; the scene's heat maps and firsts survive an
+observatory restart; all views render with and without overlays; and (slow) a real spawned
+observatory process fed by a running life over HTTP, which shuts down cleanly.
+
+Bugs found while testing and fixed: the storage cap deleted in fixed batches of 200, which removed every
+unbookmarked frame of a small timeline. `incremental_vacuum` ran a single step, so the file never shrank.
+In WAL mode the file shrinks only at a checkpoint. The observatory process would have outlived a
+SIGKILLed life. All are fixed.
 
 ## Still broken or not done
 
