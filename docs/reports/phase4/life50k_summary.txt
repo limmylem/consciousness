@@ -1,0 +1,23 @@
+max step 51233
+events: [('ate', 158), ('caregiver_feeds', 454), ('caregiver_sits_up', 192), ('fell', 155), ('fell_asleep', 44), ('grasped', 266), ('mouthing', 42), ('offer_withdrawn', 10), ('out_of_breath', 52692), ('stage_gate', 2), ('vocal', 33110)]
+bin  fell grasp ate  dmg_max hyd_min energy_min babble_beta cry_beta grasp_beta steps/s
+    0   33   109   15   0.04   0.50   0.75   0.72   1.00   1.00  11.88
+ 5000   31    59   16   0.04   0.57   0.92   0.84   1.00   1.00  13.53
+10000   14    15   15   0.02   0.56   0.90   1.00   1.00   1.00  10.31
+15000   11     9   15   0.02   0.58   0.91   0.99   1.00   1.00   7.45
+20000    9     4   15   0.02   0.55   0.90   1.00   1.00   1.00   6.32
+25000   12    10   16   0.02   0.53   0.89   1.00   1.00   1.00   6.51
+30000   11    22   16   0.02   0.54   0.90   1.00   1.00   1.00   9.07
+35000   11    13   16   0.02   0.63   0.91   1.00   1.00   1.00   8.14
+40000    9     7   15   0.01   0.58   0.91   1.00   1.00   1.00   6.60
+45000   11    18   15   0.02   0.52   0.87   1.00   1.00   1.00   6.02
+brainstem/beta/babbling (1.0,)
+brainstem/beta/startle (1.0,)
+brainstem/beta/cry (1.0,)
+brainstem/beta/grasp (1.0,)
+brainstem/beta/rooting (1.0,)
+brainstem/beta/mouth (0.887,)
+brainstem/beta/orienting (0.88,)
+brainstem/beta/novelty (1.0,)
+brainstem/beta/pain_withdrawal (1.0,)
+['compute/body_steps_per_s', 'compute/cpus', 'compute/eta_s', 'compute/ram_avail_mb', 'compute/ram_rss_mb', 'compute/ram_total_mb', 'compute/steps_per_s', 'compute/target_steps', 'compute/time_multiplier', 'compute/world_speed', 'wm/cont_loss', 'wm/err_audio', 'wm/err_chem', 'wm/err_intero', 'wm/err_proprio', 'wm/err_touch', 'wm/err_vision', 'wm/err_vision_dark', 'wm/err_vision_lit', 'wm/kl', 'wm/loss', 'wm/progress', 'wm/recon', 'wm/reward_loss']

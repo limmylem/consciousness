@@ -1,0 +1,36 @@
+{
+ "steps": 40,
+ "hold_steps": 4,
+ "episodes": 40,
+ "agent": {
+  "success": 0.275,
+  "touched": 0.45,
+  "grasped": 0.275,
+  "n": 40,
+  "mean_steps_to_hold": 17.363636363636363
+ },
+ "reflexes_only": {
+  "success": 0.275,
+  "touched": 0.45,
+  "grasped": 0.275,
+  "n": 40,
+  "mean_steps_to_hold": 17.363636363636363
+ },
+ "policy_only": {
+  "success": 0.05,
+  "touched": 0.125,
+  "grasped": 0.075,
+  "n": 40,
+  "mean_steps_to_hold": 11.5
+ },
+ "random": {
+  "success": 0.175,
+  "touched": 0.6,
+  "grasped": 0.3,
+  "n": 40,
+  "mean_steps_to_hold": 20.142857142857142
+ },
+ "score": 0.10000000000000003,
+ "p_value": 0.14209390895652185,
+ "passed": false
+}

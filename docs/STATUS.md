@@ -1,6 +1,6 @@
 # MIND — current status
 
-Last updated: 2026-12-11, during Phase 4 of the upgrade (the human body, Stage B).
+Last updated: 2026-12-11, after Phase 4 of the upgrade (the human body, Stage B).
 Keep this file current; it is the map of what exists, what is stubbed and how the parts connect.
 
 MIND is a developmental learning agent with simulated drives. Nothing here claims that it is
@@ -111,11 +111,16 @@ Status against `docs/DESIGN.md` and this upgrade's brief.
 ## Known problems
 
 * **Learning has not been shown to beat reflexes alone.** No long life exists yet.
-* Infant body (Phase 4): babbling inhibition needs the reflex's value test, and in Phase 1 lives every
-  β except cry stayed near 1, so the policy may barely act in a 50k-step life; the reach-and-grasp
-  result is in docs/reports/phase4.md. The 2.5D renderer draws only the infant's hands of its own
-  body, a lying infant sees sky, head pitch is a shear. The heartbeat phase aliases at dt = 0.25 s.
-  Binaural cues cannot tell front from back. No contact physics (D-038).
+* **Infant body: the policy never acts on the body.** Babbling's β stays at 1 and babbling covers every
+  continuous dimension, so the blend executes pure babbling; the policy only controls the voice, and it
+  learned to vocalise on nearly every step. Reach-and-grasp therefore measures the reflexes: in the 50k
+  life the agent equals a reflex-only newborn on every seed (pooled 0.28 vs random 0.18, below the 0.15
+  margin). The life's gate passed at 50k on a favourable seed and unlocked Stage C; it cannot tell
+  reflexes from learning. Fixes proposed in docs/reports/phase4.md, not applied.
+* Infant Moro has no habituation and fires 18–43 % of the time near the talking caregiver.
+* Infant renderer: only the infant's hands of its own body are drawn, a lying infant sees sky, head pitch
+  is a shear. Heartbeat phase aliases at dt = 0.25 s. Binaural cues cannot tell front from back. No contact
+  physics (D-038). The infant ablation table has not been run. `run.max_steps` counts per process.
 * The default brain (~6.7 M parameters) is slow on CPU: 4.9 body-steps/s with 4 bodies on 4 cores
   (Phase 2 measurement); use `configs/cpu.yaml` for local work. **T4 speed has not been measured** (no GPU
   here); the notebook's speed-test cell measures it.

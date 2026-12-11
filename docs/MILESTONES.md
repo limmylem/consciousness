@@ -217,7 +217,7 @@ Report: `docs/reports/phase3.md`. Decisions D-033 … D-036.
   still 12–14 % slower.
 - **Not shown:** use on Colab and on a T4; real notification delivery.
 
-## Upgrade Phase 4 — the human body, Stage B (done; acceptance numbers below)
+## Upgrade Phase 4 — the human body, Stage B (done; reach-and-grasp acceptance not met in substance)
 Report: `docs/reports/phase4.md`. Decisions D-037 … D-044.
 - Bodies are data (`bridge/bodies/`); bridge protocol 3 negotiates the body; v2 clients still get Stage A,
   which is bit-identical to before.
@@ -233,3 +233,11 @@ Report: `docs/reports/phase4.md`. Decisions D-037 … D-044.
   trunk still at the lying angle fell straight back (fixed before, but the first run had started on the
   older code), and the infant died of thirst because the caregiver could not feed enough and could
   deadlock next to a body that does not move.
+- A third bug crashed the life at 20k (evaluation index capacity); fixed, resumed from the checkpoint, ran to 51k.
+  No deaths, falls mild, world model kept improving (loss 166 → 39).
+- **Reach-and-grasp:** the life's gate passed at 50k (0.375 vs random 0.175, p = 0.023) and unlocked Stage C,
+  but a reflex-only newborn scores the same on every seed; on independent seeds no controller clears the
+  margin. The policy never acts on the body: babbling (β = 1, all dimensions) overrides it, and it learned
+  to vocalise on nearly every step instead. **Learning did not improve reach-and-grasp.**
+- Budget: 1.3 M parameters (acceptance config), ≤ 6.8 M for the default-size infant; VRAM not measured.
+  The infant ablation table was not run.
