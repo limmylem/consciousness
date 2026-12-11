@@ -216,3 +216,20 @@ Report: `docs/reports/phase3.md`. Decisions D-033 … D-036.
   was niced and given a CPU budget. After that the medians are within 5 %, but 2 of 5 viewer runs were
   still 12–14 % slower.
 - **Not shown:** use on Colab and on a T4; real notification delivery.
+
+## Upgrade Phase 4 — the human body, Stage B (done; acceptance numbers below)
+Report: `docs/reports/phase4.md`. Decisions D-037 … D-044.
+- Bodies are data (`bridge/bodies/`); bridge protocol 3 negotiates the body; v2 clients still get Stage A,
+  which is bit-identical to before.
+- An infant body (Stage B): stereo foveated eyes with eyelids, two ears with time and level differences,
+  16 touch zones with pain and temperature, vestibular, joint sense, interoception linked to drives,
+  five-finger hands through grasp synergies, a voice that costs breath, falls with mild pain that heals.
+  Kinematic physics in simworld (no Godot, no MuJoCo yet). Every sense and prior has a switch.
+- Infant priors: rooting, suck, palmar grasp, Moro, pain withdrawal, orienting, novelty, babbling, cry;
+  stepping stub. No reaching prior, on purpose.
+- Reach-and-grasp benchmark against random actions; a gate every 25k steps unlocks Stage C (rolling,
+  CPG crawling modulated by the policy). Stages D and E are TODO.
+- Two bugs found by the acceptance run and fixed before it was restarted: an infant sat up with its
+  trunk still at the lying angle fell straight back (fixed before, but the first run had started on the
+  older code), and the infant died of thirst because the caregiver could not feed enough and could
+  deadlock next to a body that does not move.

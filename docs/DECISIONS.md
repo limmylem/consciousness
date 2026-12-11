@@ -418,6 +418,14 @@ the limbs and moves the base at `crawl` × `crawl_speed` with `crawl_turn` steer
 the drive and direction, not the limb trajectories. Stage D (standing and walking with a support
 harness removed gradually) and Stage E (full-body skill and tool use) are listed in
 `bridge/bodies/infant.json` (`stages`) as TODO, with the stepping-reflex stub as their hook.
-Caregiver adaptations for the infant: toys on a play mat within reach, milk offered at the cheek
-(rooting) every `caregiver_feed_every_s` when hungry or thirsty, and an awake infant left lying is
-sat up after `caregiver_sit_up_s` in Stage B (in Stage C only when crying).
+Caregiver adaptations for the infant: toys on a play mat within reach; milk offered at the cheek
+(rooting) every `caregiver_feed_every_s` (90 s) when energy or hydration is below
+`caregiver_feed_below` (0.7), repeated after `caregiver_retry_s` (15 s) if not taken, and held to the
+mouth (the suck reflex alone takes it) below `caregiver_mouth_feed_below` (0.25); one feed gives
+`milk_hydration` (0.3), more than the ~0.15 lost between feeds. A Stage B infant cannot reach water
+or food, so keeping it fed is the caregiver's job; with the first numbers (0.15 per feed, every
+240 s, from the fruit pocket) every reflex-only infant died of thirst within ~500 world-s. An awake
+infant left lying is sat up after `caregiver_sit_up_s` in Stage B (in Stage C only when crying),
+with its trunk placed upright. A pre-existing caregiver bug surfaced here: its walk stopped a
+rounding error short of the stop distance, so next to a body that never moves it never arrived
+(fixed with a tolerance; Stage A hashes unchanged).
